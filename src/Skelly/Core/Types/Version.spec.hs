@@ -32,100 +32,6 @@ spec = do
           it (show input) $ do
             parseVersionRange input `shouldBe` Nothing
 
-  describe "CompiledVersionRange" $ do
-    describe "compileRange" $ do
-      it "returns empty range for impossible conjunctions" $ do
-        compileRange (toRange "< 1 && > 2") `shouldSatisfy` (isEmptyRange P.>>> P.eq True)
-
-    describe "inRange" $ do
-      forM_
-        [ ("1.2.3", "*", True)
-        , ("9.9.9", "*", True)
-        , ("1.2.0", "< 1.2.3", True)
-        , ("1.2.3", "< 1.2.3", False)
-        , ("1.2.5", "< 1.2.3", False)
-        , ("1.2.0", "<= 1.2.3", True)
-        , ("1.2.3", "<= 1.2.3", True)
-        , ("1.2.5", "<= 1.2.3", False)
-        , ("1.2.0", "1.2.3", False)
-        , ("1.2.3", "1.2.3", True)
-        , ("1.2.5", "1.2.3", False)
-        , ("1.2.0", "!= 1.2.3", True)
-        , ("1.2.3", "!= 1.2.3", False)
-        , ("1.2.5", "!= 1.2.3", True)
-        , ("1.2.0", "> 1.2.3", False)
-        , ("1.2.3", "> 1.2.3", False)
-        , ("1.2.5", "> 1.2.3", True)
-        , ("1.2.0", ">= 1.2.3", False)
-        , ("1.2.3", ">= 1.2.3", True)
-        , ("1.2.5", ">= 1.2.3", True)
-        , ("0.1.0", "^1.2.3", False)
-        , ("1.0.0", "^1.2.3", False)
-        , ("1.2.0", "^1.2.3", False)
-        , ("1.2.9", "^1.2.3", True)
-        , ("1.9.0", "^1.2.3", False)
-        , ("2.0.0", "^1.2.3", False)
-        , ("2.0.0", "^2", True)
-        , ("2.1.0", "^2", False)
-        , ("1.2.3", "> 1 && < 2", True)
-        , ("3.0.0", "> 1 && < 2", False)
-        , ("0.0.0", "> 1 && < 2", False)
-        , ("1.2.3", "^1.2 || ^1.5", True)
-        , ("1.5.3", "^1.2 || ^1.5", True)
-        , ("1.3.3", "^1.2 || ^1.5", False)
-        ]
-        $ \(version, range, expected) -> do
-          let op = if expected then "⊆" else "⊈"
-          it (show version <> " " <> op <> " " <> show range) $
-            inRange (toRangeC range) (toVer version) `shouldBe` expected
-
-    describe "intersectRange" $ do
-      it "correctly intersects disjunction with range excluding one" $ do
-        let r = intersectRange (toRangeC "^1.2 || ^1.3") (toRangeC "< 1.3")
-        inRange r (toVer "1.1") `shouldBe` False
-        inRange r (toVer "1.2") `shouldBe` True
-        inRange r (toVer "1.3") `shouldBe` False
-        inRange r (toVer "1.4") `shouldBe` False
-
-      it "correctly intersects disjunction with range including both" $ do
-        let r = intersectRange (toRangeC "^1.2 || ^1.3") (toRangeC "< 2.0")
-        inRange r (toVer "1.1") `shouldBe` False
-        inRange r (toVer "1.2") `shouldBe` True
-        inRange r (toVer "1.3") `shouldBe` True
-        inRange r (toVer "1.4") `shouldBe` False
-
-      it "returns empty range when intersecting disjunction with range excluding both" $
-        intersectRange (toRangeC "^1.2 || ^1.3") (toRangeC "< 1.0") `shouldSatisfy` (isEmptyRange P.>>> P.eq True)
-
-      it "correctly intersects NEQ with range" $ do
-        let r = intersectRange (toRangeC "!= 1.2") (toRangeC "< 1.4")
-        inRange r (toVer "1.1") `shouldBe` True
-        inRange r (toVer "1.2") `shouldBe` False
-        inRange r (toVer "1.3") `shouldBe` True
-
-      it "returns empty range when intersecting NEQ with EQ" $ do
-        intersectRange (toRangeC "!= 1.2") (toRangeC "1.2") `shouldSatisfy` (isEmptyRange P.>>> P.eq True)
-
-      it "correctly intersects two NEQ" $ do
-        let r = intersectRange (toRangeC "!= 1.2") (toRangeC "!= 1.3")
-        inRange r (toVer "1.1") `shouldBe` True
-        inRange r (toVer "1.2") `shouldBe` False
-        inRange r (toVer "1.3") `shouldBe` False
-        inRange r (toVer "1.4") `shouldBe` True
-
-    describe "prettyCompiledRange" $ do
-      forM_
-        [ ("1.0", "= 1.0")
-        , ("^1.2 || ^1.4", "(≥ 1.2 && < 1.3) || (≥ 1.4 && < 1.5)")
-        , ("^1.2 || ^1.3", "≥ 1.2 && < 1.4")
-        , ("^1.3 || ^1.2", "≥ 1.2 && < 1.4")
-        , ("^1.3 || < 1 || ^1.2", "< 1 || (≥ 1.2 && < 1.4)")
-        , ("*", "")
-        ]
-        $ \(input, expected) -> do
-          it (show input <> " => " <> show expected) $ do
-            prettyCompiledRange (toRangeC input) `shouldBe` expected
-
 toVer :: Text -> Version
 toVer s =
   case parseVersion s of
@@ -137,9 +43,6 @@ toRange s =
   case parseVersionRange s of
     Just r -> r
     Nothing -> error $ "Invalid range: " <> Text.unpack s
-
-toRangeC :: Text -> CompiledVersionRange
-toRangeC = compileRange . toRange
 
 genVersionRange :: Gen VersionRange
 genVersionRange = Gen.choice [pure AnyVersion, go]

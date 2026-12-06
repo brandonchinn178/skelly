@@ -27,6 +27,7 @@ import Data.ByteString.Lazy qualified as ByteStringL
 import Data.Map.Strict (Map)
 import Data.Map.Strict qualified as Map
 import Data.Maybe (fromMaybe)
+import Data.Set qualified as Set
 import Data.Text (Text)
 import Data.Text qualified as Text
 import Network.URI (URI)
@@ -38,10 +39,8 @@ import Skelly.Core.Types.PackageId (
   renderPackageId,
  )
 import Skelly.Core.Types.Version (
-  CompiledVersionRange,
   Version,
-  compileRange,
-  wholeRange,
+  VersionRange (..),
  )
 import Skelly.Core.Utils.Cabal qualified as Cabal
 import Skelly.Core.Utils.Hackage qualified as Hackage
@@ -99,15 +98,15 @@ initPackageIndexCursor repo callbacks = do
   pure
     PackageIndexCursor
       { lookupPackageVersionInfo = \name -> do
-          let mAvailableVersions = Map.keys <$> Map.lookup name (packagePtrs ptrs)
+          let mAvailableVersions = Map.keysSet <$> Map.lookup name (packagePtrs ptrs)
           mPreferredVersionRange <- getPreferredVersionRange callbacks ptrs name
           case (mPreferredVersionRange, mAvailableVersions) of
             (Nothing, Nothing) -> pure Nothing
             _ ->
               pure . Just $
                 PackageVersionInfo
-                  { availableVersions = fromMaybe [] mAvailableVersions
-                  , preferredVersionRange = fromMaybe wholeRange mPreferredVersionRange
+                  { availableVersions = fromMaybe Set.empty mAvailableVersions
+                  , preferredVersionRange = fromMaybe AnyVersion mPreferredVersionRange
                   }
       , lookupPackageInfo = \flags packageId ->
           case Map.lookup packageId.name (packagePtrs ptrs) >>= Map.lookup packageId.version of
@@ -219,7 +218,7 @@ syncAndLoadIndexPtrs repo Hackage.IndexCallbacks{..} = do
   initAndAdjust :: (Ord k, Monoid a) => (a -> a) -> k -> Map k a -> Map k a
   initAndAdjust f = Map.alter (Just . f . fromMaybe mempty)
 
-getPreferredVersionRange :: Hackage.IndexCallbacks -> IndexPtrs -> PackageName -> IO (Maybe CompiledVersionRange)
+getPreferredVersionRange :: Hackage.IndexCallbacks -> IndexPtrs -> PackageName -> IO (Maybe VersionRange)
 getPreferredVersionRange Hackage.IndexCallbacks{..} IndexPtrs{..} package =
   fmap join . traverse readFromIndex $ Map.lookup package preferredVersionsPtrs
  where
@@ -228,5 +227,5 @@ getPreferredVersionRange Hackage.IndexCallbacks{..} IndexPtrs{..} package =
       indexLookupFileEntry ptr (Hackage.IndexPkgPrefs $ Cabal.toPackageName package)
     case Cabal.parsePreferredVersions package indexEntryContent of
       _ | indexEntryContent == "" -> pure Nothing -- I'm guessing "" means someone removed preferences for a package?
-      Just range -> pure $ Just (compileRange range)
+      Just range -> pure $ Just range
       Nothing -> error . Text.unpack $ "Could not parse preferred versions for: " <> package

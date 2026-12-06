@@ -6,6 +6,10 @@ module Skelly.Core.Error (
   SkellyError (..),
   SomeHackageError (..),
   renderSkellyError,
+
+  -- * Internal errors
+  SkellyInternalError (..),
+  internalError,
 ) where
 
 import Control.Exception (Exception (..))
@@ -17,13 +21,12 @@ import Skelly.Core.Types.PackageId (
   renderPackageId,
  )
 import Skelly.Core.Types.Version (
-  CompiledVersionRange,
   Version,
   VersionRange,
-  prettyCompiledRange,
   renderVersion,
   renderVersionRange,
  )
+import UnliftIO.Exception (impureThrow)
 
 data SkellyError
   = NoConfig FilePath [FilePath]
@@ -32,10 +35,9 @@ data SkellyError
   | SomeHackageError SomeHackageError
   | UnknownPackage PackageName
   | PackageIdNotFound PackageId
-  | NoValidVersions PackageName [Version] CompiledVersionRange
+  | NoValidVersions PackageName [Version] VersionRange
   | BadCabalFile PackageId Text
-  | -- | TODO: add conflict info
-    DependencyResolutionFailure
+  | DependencyResolutionFailure Text
   | UnsatisfiableVersionRange PackageName VersionRange
   | InvalidLockFile Text
   deriving (Show, Eq)
@@ -72,7 +74,7 @@ renderSkellyError = \case
     "Package not found: " <> renderPackageId packageId
   NoValidVersions package availableVersions versionRange ->
     Text.unlines
-      [ "Package " <> package <> " has no versions in the range " <> prettyCompiledRange versionRange <> ":"
+      [ "Package " <> package <> " has no versions in the range " <> renderVersionRange versionRange <> ":"
       , "Available versions: " <> Text.intercalate ", " (map renderVersion availableVersions)
       ]
   BadCabalFile packageId msg ->
@@ -80,7 +82,7 @@ renderSkellyError = \case
       [ "Could not parse cabal file for " <> renderPackageId packageId <> ":"
       , msg
       ]
-  DependencyResolutionFailure -> "Failed to resolve dependencies"
+  DependencyResolutionFailure msg -> "Failed to resolve dependencies:\n" <> msg
   UnsatisfiableVersionRange package range ->
     "Unsatisfiable version range for package " <> package <> ": " <> renderVersionRange range
   InvalidLockFile msg ->
@@ -89,3 +91,17 @@ renderSkellyError = \case
       , ""
       , "Invalid lock file. Either revert it to a known good state or delete it to generate afresh."
       ]
+
+data SkellyInternalError = SkellyInternalError Text
+  deriving (Show)
+
+instance Exception SkellyInternalError where
+  displayException (SkellyInternalError msg) =
+    Text.unpack . Text.unlines $
+      [ Text.replicate 80 "*"
+      , "An internal error occurred. Please report this at https://github.com/brandonchinn178/skeletest."
+      , msg
+      ]
+
+internalError :: Text -> a
+internalError = impureThrow . SkellyInternalError

@@ -9,18 +9,13 @@
 {-# LANGUAGE RecordWildCards #-}
 {-# LANGUAGE TupleSections #-}
 {-# LANGUAGE TypeApplications #-}
+{-# LANGUAGE TypeFamilies #-}
 {-# LANGUAGE UndecidableInstances #-}
 {-# LANGUAGE NoFieldSelectors #-}
-{-# OPTIONS_GHC -Wno-simplifiable-class-constraints #-}
+{-# OPTIONS_GHC -Wno-orphans #-}
 
 {-|
-This module contains the dependency resolution solver.
-
-For now, uses a fairly naive DFS with non-chronological backtracking.
-
-References:
-* https://en.wikipedia.org/wiki/Conflict-driven_clause_learning
-* https://www.well-typed.com/blog/2015/03/qualified-goals/
+This module uses pubgrub-hs to run dependency resolution.
 -}
 module Skelly.Core.Solver (
   Service (..),
@@ -31,63 +26,54 @@ module Skelly.Core.Solver (
   PackageDeps,
 
   -- * Helpers
-  sortVersions,
-  rankPackageDefault,
+  pickVersion,
+  toVersionSet,
 ) where
 
-import Control.Monad (when)
-import Control.Monad.IO.Class (MonadIO (..))
-import Control.Monad.Trans.Class (lift)
-import Control.Monad.Validate (ValidateT, runValidateT)
-import Control.Monad.Validate qualified as ValidateT
-import Data.Cache.LRU (LRU)
-import Data.Cache.LRU qualified as LRU
-import Data.Graph qualified as Graph
-import Data.HashPSQ (HashPSQ)
-import Data.HashPSQ qualified as HashPSQ
-import Data.List (elemIndex)
+import Control.Applicative ((<|>))
+import Control.Monad (forM, when)
+import Data.Foldable qualified as Seq (toList)
+import Data.Interval qualified as Interval
+import Data.IntervalSet (IntervalSet)
+import Data.IntervalSet qualified as IntervalSet
 import Data.List qualified as List
-import Data.List.NonEmpty (NonEmpty)
 import Data.List.NonEmpty qualified as NonEmpty
 import Data.Map (Map)
 import Data.Map qualified as Map
-import Data.Map.Merge.Strict qualified as Map.Strict
-import Data.Map.Strict qualified as Map.Strict
-import Data.Map.Strict qualified as Strict (Map)
-import Data.Maybe (fromMaybe)
+import Data.Maybe (catMaybes, fromMaybe)
 import Data.Ord (Down (..))
+import Data.Sequence qualified as Seq
 import Data.Set (Set)
 import Data.Set qualified as Set
+import Data.Text (Text)
 import Data.Text qualified as Text
-import GHC.Records (HasField (..))
+import Data.Version qualified as Version
+import PubGrub qualified
+import PubGrub.SetOps qualified as PubGrub
 import Skelly.Core.CompilerEnv (CompilerEnv)
 import Skelly.Core.CompilerEnv qualified as CompilerEnv
 import Skelly.Core.Error (
-  SkellyError (DependencyResolutionFailure, UnsatisfiableVersionRange),
+  SkellyError (..),
+  internalError,
  )
 import Skelly.Core.Logging qualified as Logging
 import Skelly.Core.PackageIndex qualified as PackageIndex
+import Skelly.Core.PackageIndex.Interface (PackageVersionInfo (preferredVersionRange))
 import Skelly.Core.Service (IsService (..), loadService)
 import Skelly.Core.Types.PackageId (
   PackageId (..),
   PackageName,
-  renderPackageId,
  )
 import Skelly.Core.Types.Version (
-  CompiledVersionRange,
   Version,
-  VersionRange,
-  compileRange,
-  inRange,
-  intersectRange,
-  isEmptyRange,
-  prettyCompiledRange,
-  singletonRange,
+  VersionOp (..),
+  VersionRange (..),
+  renderVersion,
+  renderVersionRange,
  )
 import Skelly.Core.Utils.Cabal (FlagAssignment)
 import Skelly.Core.WorkspaceConfig (PackageFlags)
-import UnliftIO.Exception (fromEither, throwIO)
-import UnliftIO.MVar (MVar, modifyMVar, newMVar)
+import UnliftIO.Exception (throwIO)
 
 type PackageDeps = Map PackageName VersionRange
 
@@ -96,8 +82,6 @@ data Service = Service
   , withCursor :: forall a. (PackageIndex.PackageIndexCursor -> IO a) -> IO a
   , getPackageDeps :: PackageIndex.PackageIndexCursor -> FlagAssignment -> PackageId -> IO PackageDeps
   , getPackageVersionInfo :: PackageIndex.PackageIndexCursor -> PackageName -> IO PackageIndex.PackageVersionInfo
-  , rankPackage :: PackageName -> Int
-  -- ^ Rank package, where higher is better.
   }
 
 instance
@@ -115,7 +99,6 @@ instance
         , withCursor = PackageIndex.withCursor pkgIndexService
         , getPackageDeps = \flags cursor -> fmap PackageIndex.packageDependencies . PackageIndex.getPackageInfo flags cursor
         , getPackageVersionInfo = PackageIndex.getPackageVersionInfo
-        , rankPackage = rankPackageDefault
         }
 
 data Env = Env
@@ -131,307 +114,300 @@ data SolvedPackage = SolvedPackage
 -- | Get the list of transitive dependencies in topological order, where
 -- packages may not depend on any packages later in the list.
 run :: Service -> Env -> PackageDeps -> IO [SolvedPackage]
-run service@Service{..} env@Env{..} initialDeps =
+run service env initialDeps =
   withCursor $ \cursor -> do
-    packageCache <- initPackageCache (getPackageVersionInfo cursor) (getPackageDeps' cursor)
-    initialPkgs <- fromEither $ compilePackageMap initialDeps
-    runValidateT (runSolver service env packageCache initialPkgs) >>= \case
-      Right packages -> sortTopological packageCache packages
-      Left _ -> throwIO DependencyResolutionFailure
+    let getPackageDeps = makeGetPackageDeps service env cursor
+    let getPackageVersions = makeGetPackageVersions service cursor
+    let provider = makePubgrubProvider env getPackageDeps getPackageVersions
+    inputs <-
+      forM (Map.toList initialDeps) $ \(package, range) -> do
+        allVersions <- getPackageVersions package
+        let versions = restrictVersions range allVersions
+
+        -- https://github.com/tweag/pubgrub-hs/issues/9
+        when (PubGrub.isEmpty versions) $ do
+          throwIO . DependencyResolutionFailure . Text.intercalate "\n" $
+            [ "No versions available for " <> package <> " " <> renderVersionRange range
+            , "Got: " <> Text.intercalate ", " (map renderVersion $ Set.toList allVersions.versions)
+            ]
+
+        pure $
+          PubGrub.seed
+            (SolverFact_Request package range)
+            package
+            (PubGrub.Negative versions)
+    result <-
+      PubGrub.solve logger provider inputs >>= \case
+        Right result -> pure result
+        Left (PubGrub.NoSolution e) -> throwIO . DependencyResolutionFailure $ PubGrub.reportConflict pubgrubFormatter e
+        Left e -> internalError $ "Solver got unexpected error: " <> Text.show e
+    resolveDeps getPackageDeps (Map.keys initialDeps) result
  where
-  getPackageDeps' cursor packageId = do
-    let flags = Map.findWithDefault [] packageId.name packageFlags
-    getPackageDeps cursor flags packageId
+  Service{withCursor} = service
+  logger = makePubgrubLogger service
 
-type ConflictSet = Set PackageName
-type PackageQueue = HashPSQ PackageName Int ()
+instance PubGrub.Domain PackageName where
+  type ValueOf PackageName = Version
+  type SetOf PackageName = PackageVersions
+  type FactOf PackageName = SolverFact
 
-runSolver ::
-  Service ->
+  singleton _ v =
+    PackageVersions
+      { interval = IntervalSet.singleton (Interval.singleton v)
+      , versions = Set.singleton v
+      , preferredVersionRange = Nothing
+      }
+
+-- | The version range for a package, and the discrete versions in that range.
+--
+-- Invariants:
+--   * All Versions in @versions@ are in @interval@
+--   * @preferredVersionRange@, if set, is the same for all PackageVersions
+--     of a package
+data PackageVersions = PackageVersions
+  { interval :: VersionSet
+  , versions :: Set Version
+  , preferredVersionRange :: Maybe VersionSet
+  }
+  deriving (Show, Eq)
+
+restrictVersions :: VersionRange -> PackageVersions -> PackageVersions
+restrictVersions range vs =
+  vs
+    { interval = IntervalSet.intersection vs.interval interval
+    , versions = Set.filter (`IntervalSet.member` interval) vs.versions
+    }
+ where
+  interval = toVersionSet range
+
+instance PubGrub.SetOps PackageVersions where
+  empty =
+    PackageVersions
+      { interval = IntervalSet.empty
+      , versions = Set.empty
+      , preferredVersionRange = Nothing
+      }
+  intersect vs1 vs2 =
+    PackageVersions
+      { interval = IntervalSet.intersection vs1.interval vs2.interval
+      , versions = Set.intersection vs1.versions vs2.versions
+      , preferredVersionRange = vs1.preferredVersionRange <|> vs2.preferredVersionRange
+      }
+  union vs1 vs2 =
+    PackageVersions
+      { interval = IntervalSet.union vs1.interval vs2.interval
+      , versions = Set.union vs1.versions vs2.versions
+      , preferredVersionRange = vs1.preferredVersionRange <|> vs2.preferredVersionRange
+      }
+  difference vs1 vs2 =
+    PackageVersions
+      { interval = IntervalSet.difference vs1.interval vs2.interval
+      , versions = Set.difference vs1.versions vs2.versions
+      , preferredVersionRange = vs1.preferredVersionRange <|> vs2.preferredVersionRange
+      }
+  isEmpty vs = Set.null vs.versions
+
+data SolverFact
+  = SolverFact_Request PackageName VersionRange
+  | SolverFact_Dependency
+      -- | The parent package and its version
+      (PackageName, Version)
+      -- | A dependency of the parent package, with the allowed versions
+      (PackageName, VersionRange)
+  deriving (Show)
+
+type GetPackageDeps = PackageName -> Version -> IO PackageDeps
+
+makeGetPackageDeps :: Service -> Env -> PackageIndex.PackageIndexCursor -> GetPackageDeps
+makeGetPackageDeps service env cursor = getPackageDeps
+ where
+  getPackageDeps package version = do
+    let flags = Map.findWithDefault [] package env.packageFlags
+    service.getPackageDeps cursor flags (PackageId package version)
+
+type GetPackageVersions = PackageName -> IO PackageVersions
+
+makeGetPackageVersions :: Service -> PackageIndex.PackageIndexCursor -> GetPackageVersions
+makeGetPackageVersions service cursor = getPackageVersions
+ where
+  getPackageVersions package = do
+    info <- service.getPackageVersionInfo cursor package
+    pure
+      PackageVersions
+        { interval = IntervalSet.whole
+        , versions = info.availableVersions
+        , preferredVersionRange = Just $ toVersionSet info.preferredVersionRange
+        }
+
+makePubgrubProvider ::
   Env ->
-  PackageCache ->
-  PackageMap ->
-  ValidateT ConflictSet IO [SolvedPackage]
-runSolver Service{..} Env{..} packageCache pkgs = resolve pkgs (insertAll pkgs.keys HashPSQ.empty)
+  GetPackageDeps ->
+  GetPackageVersions ->
+  PubGrub.Provider PackageName IO
+makePubgrubProvider env getPackageDeps getPackageVersions =
+  PubGrub.Provider $ \package vs -> do
+    let preferredVersionRange = fromMaybe IntervalSet.empty vs.preferredVersionRange
+    case pickVersion env.compilerEnv package preferredVersionRange vs.versions of
+      Nothing -> pure (Nothing, [PubGrub.noValues package vs])
+      Just version -> do
+        incompats <- mkIncompats package version
+        pure (Just version, incompats)
  where
-  insertAll deps queue =
-    List.foldl'
-      (\queue' pkgName -> HashPSQ.insert pkgName ((-1) * rankPackage pkgName) () queue')
-      queue
-      deps
+  mkIncompats package version = do
+    depsWithRange <- getPackageDeps package version
+    deps <-
+      flip Map.traverseWithKey depsWithRange $ \dep range -> do
+        depVersions <- restrictVersions range <$> getPackageVersions dep
+        pure (range, depVersions)
+    pure
+      [ PubGrub.fact
+          ( SolverFact_Dependency
+              (package, version)
+              (dep, depRange)
+          )
+          [ (package, PubGrub.Positive (PubGrub.singleton package version))
+          , (dep, PubGrub.Negative depVersionSet)
+          ]
+      | (dep, (depRange, depVersionSet)) <- Map.toList deps
+      ]
 
-  resolve ::
-    PackageMap -> -- The dependency constraints so far
-    PackageQueue ->
-    ValidateT ConflictSet IO [SolvedPackage]
-  resolve deps queue =
-    case HashPSQ.minView queue of
-      Nothing -> pure []
-      Just (pkgName, _, _, queue') ->
-        case lookupPackageMap pkgName deps of
-          -- TODO: get `rts` version from ghc-pkg, should be treated the same as
-          -- other packages not on Hackage (e.g. import package from GitHub)
-          _ | pkgName == "rts" -> resolve deps queue'
-          -- package is in the queue without registering a range; this is a bug
-          Nothing -> error $ "Unexpectedly failed to find package " <> show pkgName <> ":\n" <> show deps
-          Just state
-            -- package already resolved
-            | state.locked -> resolve deps queue'
-            -- package not resolved
-            | otherwise -> resolvePackage deps queue' pkgName state
+-- https://github.com/tweag/pubgrub-hs/issues/8
+type LogAction m a = forall x. (Monoid x) => x
 
-  resolvePackage deps queue pkgName state = do
-    PackageIndex.PackageVersionInfo{..} <- getPackageVersionInfoCached packageCache pkgName
-    versions <-
-      case filter (inRange state.constraint) availableVersions of
-        [] -> do
-          -- if there are no availableVersions in range, there must be a
-          -- PackageOrigin with an unsatisfiable range; find it and error
-          let hasInvalidRange PackageOrigin{range = originRange} =
-                let originRange' = compileRange originRange
-                 in all (not . inRange originRange') availableVersions
-          case NonEmpty.filter hasInvalidRange state.origins of
-            [] -> error $ "Invariant violation: constraint failed to match while all origins matched: " <> show (pkgName, state)
-            invalidOrigins -> do
-              ValidateT.refute . Set.fromList . (pkgName :) $
-                [ pkg.name
-                | PackageOrigin{package = Just pkg} <- invalidOrigins
-                ]
-        versions -> do
-          pure $ sortVersions compilerEnv pkgName preferredVersionRange versions
+makePubgrubLogger :: Service -> LogAction IO (PubGrub.SolverMsg PackageName)
+makePubgrubLogger _ = mempty
 
-    withBacktracking pkgName . flip map versions $ \pkgVer -> do
-      let pkgId = PackageId pkgName pkgVer
-      liftIO . loggingService.debug $ "Trying package: " <> renderPackageId pkgId
-      -- get package dependencies
-      pkgDeps <- getPackageDepsCached packageCache pkgId
-      let pkgDepsCompiled = Map.Strict.map (\r -> (r, compileRange r)) pkgDeps
-      when (any (isEmptyRange . snd) pkgDepsCompiled) $ do
-        -- this package contains a dependency that has unsatisfiable bounds, so
-        -- this package is completely unbuildable.
-        -- e.g. aeson-1.5.5.0 => base < 0 && > 4.7
-        ValidateT.refute $ Set.singleton pkgName
-      -- update constraints
-      deps' <-
-        addErrors (Set.singleton pkgName) $
-          mergeDeps
-            loggingService
-            pkgId
-            pkgDepsCompiled
-            (lockVersionPackageMap pkgName pkgVer deps)
-      -- recurse
-      let queue' = insertAll (Map.keys pkgDeps) queue
-      let pkg = SolvedPackage{packageId = pkgId, packageDeps = pkgDeps}
-      (pkg :) <$> resolve deps' queue'
-
-  withBacktracking :: PackageName -> [ValidateT ConflictSet IO a] -> ValidateT ConflictSet IO a
-  withBacktracking pkgName = \case
-    [] -> ValidateT.refute mempty
-    m : ms ->
-      m `catchErrors` \conflicts ->
-        -- only continue if the current package-version is involved in the
-        -- conflict; if it didn't, then that means some package lower in the
-        -- search graph conflicted with a package higher in the search graph,
-        -- so we bubble the error all the way up to a package involved in the
-        -- conflict
-        if pkgName `Set.member` conflicts
-          then addErrors (Set.delete pkgName conflicts) $ withBacktracking pkgName ms
-          else ValidateT.refute conflicts
-
--- | TODO: instead of re-sorting at the end, build an implication graph during solving
-sortTopological :: PackageCache -> [SolvedPackage] -> IO [SolvedPackage]
-sortTopological packageCache pkgs = do
-  (graph, nodeFromVertex, _) <- Graph.graphFromEdges <$> mapM toNode pkgs
-  pure . map (fromNode . nodeFromVertex) $ Graph.reverseTopSort graph
+pubgrubFormatter :: PubGrub.Formatter PackageName
+pubgrubFormatter =
+  PubGrub.Formatter
+    { sayFact = \fact _ -> case fact of
+        SolverFact_Request p r ->
+          renderPkgRange p r <> " was requested"
+        SolverFact_Dependency (p, v) (dep, r) ->
+          renderPkgVer p v <> " depends on " <> renderPkgRange dep r
+    , sayNoValues = \p _ ->
+        p <> " has no versions"
+    , sayTerms = PubGrub.summaryWith renderPkgVerSet renderPkgVerSet
+    , prepare = id
+    , lineRules = []
+    , clauseRules = []
+    }
  where
-  fromNode (node, _, _) = node
-  toNode pkg@SolvedPackage{packageId} = do
-    deps <- getPackageDepsCached packageCache packageId
-    pure (pkg, packageId.name, Map.keys deps)
+  renderPkgVer p v = p <> " " <> renderVersion v
+  renderPkgRange p r = p <> " " <> renderVersionRange r
+  renderPkgVerSet p vs = p <> " " <> renderVersionSet vs.interval
 
 -- | Order versions in the following order first, then latest to oldest.
 --     1. Pre-installed versions
 --     2. Preferred versions
 --     3. Other versions
-sortVersions ::
+pickVersion ::
   CompilerEnv ->
   PackageName ->
-  CompiledVersionRange ->
-  [Version] ->
-  [Version]
-sortVersions compilerEnv pkgName preferredVersionRange =
-  List.sortOn $ \version -> (toVersionType version, Down version)
+  VersionSet ->
+  Set Version ->
+  Maybe Version
+pickVersion compilerEnv pkgName preferredVersionRange allVersions =
+  fmap NonEmpty.head . NonEmpty.nonEmpty . List.sortOn toKey . Set.toList $ allVersions
  where
+  toKey version = (toVersionType version, Down version)
+
   toVersionType :: Version -> Int
   toVersionType version
     | Just version == installedVersion = 1
-    | inRange preferredVersionRange version = 2
+    | version `IntervalSet.member` preferredVersionRange = 2
     | otherwise = 100
 
   installedVersion = Map.lookup pkgName (CompilerEnv.ghcPkgList compilerEnv)
 
--- | Rank the given package, where a higher rank means the package gets solved
--- earlier.
---
--- Heuristic:
---   1. Preinstalled packages
---   2. TODO
-rankPackageDefault :: PackageName -> Int
-rankPackageDefault name = fromMaybe (-1) $ name `elemIndex` reverse preinstalledPackages
+{----- VersionSet -----}
+
+type VersionSet = IntervalSet Version
+
+toVersionSet :: VersionRange -> VersionSet
+toVersionSet = \case
+  AnyVersion -> IntervalSet.whole
+  VersionWithOp op v -> compileOp v op
+  VersionRangeAnd r1 r2 -> IntervalSet.intersection (toVersionSet r1) (toVersionSet r2)
+  VersionRangeOr r1 r2 -> IntervalSet.union (toVersionSet r1) (toVersionSet r2)
  where
-  -- Preinstalled packages, ordered from most important to least
-  -- TODO: fill out more
-  preinstalledPackages =
-    [ "ghc"
-    , "base"
-    , "template-haskell"
-    , "text"
-    ]
+  compileOp v = \case
+    VERSION_LT -> one $ Interval.NegInf Interval.<..< Interval.Finite v
+    VERSION_LTE -> one $ Interval.NegInf Interval.<..<= Interval.Finite v
+    VERSION_NEQ -> IntervalSet.complement $ compileOp v VERSION_EQ
+    VERSION_EQ -> one $ Interval.Finite v Interval.<=..<= Interval.Finite v
+    VERSION_GT -> one $ Interval.Finite v Interval.<..< Interval.PosInf
+    VERSION_GTE -> one $ Interval.Finite v Interval.<=..< Interval.PosInf
+    VERSION_PVP_MAJOR -> one $ Interval.Finite v Interval.<=..< Interval.Finite (nextPvpVersion v)
 
-{----- PackageMap -----}
+  one = IntervalSet.singleton
 
--- | A map from package name to a version range and the origins of this dependency.
-newtype PackageMap = PackageMap (Strict.Map PackageName PackageResolveState)
-  deriving (Show)
+  nextPvpVersion v =
+    case take 2 (Version.versionBranch v) <> repeat 0 of
+      x : y : _ -> Version.makeVersion [x, y + 1]
+      l -> error $ "list was unexpectedly not infinite: " ++ show l
 
-instance HasField "keys" PackageMap [PackageName] where
-  getField (PackageMap pkgs) = Map.keys pkgs
-
-data PackageResolveState = PackageResolveState
-  { constraint :: CompiledVersionRange
-  -- ^ Invariants:
-  --   * The conjunction of all ranges in `origins`
-  --   * Satisfies isSingletonRange if locked is True
-  , locked :: Bool
-  , origins :: NonEmpty PackageOrigin
-  }
-  deriving (Show)
-
--- | The package that requested a dependency.
-data PackageOrigin = PackageOrigin
-  { package :: Maybe PackageId
-  -- ^ If Nothing, it's a top-level request
-  , range :: VersionRange
-  }
-  deriving (Show)
-
-compilePackageMap :: PackageDeps -> Either SkellyError PackageMap
-compilePackageMap deps = PackageMap <$> Map.traverseWithKey compile deps
+renderVersionSet :: VersionSet -> Text
+renderVersionSet = renderBoolOps . map renderBounds . IntervalSet.toList
  where
-  compile name range = do
-    let compiled = compileRange range
-    when (isEmptyRange compiled) $ do
-      Left $ UnsatisfiableVersionRange name range
-    Right
-      PackageResolveState
-        { constraint = compiled
-        , locked = False
-        , origins = NonEmpty.singleton PackageOrigin{package = Nothing, range}
-        }
+  renderBounds i
+    | Just v <- Interval.extractSingleton i = ["= " <> renderVersion v]
+    | otherwise =
+        let fromLo = \case
+              (Interval.Finite v, Interval.Open) -> Just $ "> " <> renderVersion v
+              (Interval.Finite v, Interval.Closed) -> Just $ gteSymbol <> " " <> renderVersion v
+              _ -> Nothing
+            fromHi = \case
+              (Interval.Finite v, Interval.Open) -> Just $ "< " <> renderVersion v
+              (Interval.Finite v, Interval.Closed) -> Just $ lteSymbol <> " " <> renderVersion v
+              _ -> Nothing
+         in catMaybes
+              [ fromLo $ Interval.lowerBound' i
+              , fromHi $ Interval.upperBound' i
+              ]
 
-lookupPackageMap :: PackageName -> PackageMap -> Maybe PackageResolveState
-lookupPackageMap name (PackageMap m) = Map.Strict.lookup name m
+  -- render ranges as "> 1 && < 2" if there's just one range, otherwise
+  -- wrap in parens: "(> 1 && < 2) || (> 3 && < 4)"
+  renderBoolOps parts =
+    Text.intercalate " || " $
+      [ (if needsParens then \s -> "(" <> s <> ")" else id) $
+          Text.intercalate " && " bounds
+      | bounds <- parts
+      , let needsParens = length parts > 1 && length bounds > 1
+      ]
 
-lockVersionPackageMap :: PackageName -> Version -> PackageMap -> PackageMap
-lockVersionPackageMap name version (PackageMap m) =
-  PackageMap (Map.Strict.adjust set name m)
+  gteSymbol = "≥"
+  lteSymbol = "≤"
+
+{----- Final resolution -----}
+
+-- FIXME: the next package we choose needs to have no dependents in the queue
+--        both for the initialDeps and in the loop step
+resolveDeps ::
+  GetPackageDeps ->
+  [PackageName] ->
+  Map PackageName Version ->
+  IO [SolvedPackage]
+resolveDeps getPackageDeps initialDeps versions = go Seq.empty Set.empty (Seq.fromList initialDeps)
  where
-  set state =
-    state
-      { constraint = singletonRange version
-      , locked = True
-      }
+  go acc seen = \case
+    Seq.Empty -> pure $ Seq.toList acc
+    pkg Seq.:<| rest
+      | pkg `Set.member` seen -> go acc seen rest
+      | otherwise -> do
+          version <- getVersion pkg
+          deps <- getPackageDeps pkg version
+          let solvedPkg =
+                SolvedPackage
+                  { packageId = PackageId pkg version
+                  , packageDeps = deps
+                  }
+          go
+            (acc Seq.|> solvedPkg)
+            (Set.insert pkg seen)
+            (rest <> Seq.fromList (Map.keys deps))
 
-mergeDeps ::
-  Logging.Service ->
-  PackageId ->
-  Map PackageName (VersionRange, CompiledVersionRange) ->
-  PackageMap ->
-  ValidateT ConflictSet IO PackageMap
-mergeDeps loggingService pkgId newDeps (PackageMap deps) =
-  PackageMap
-    <$> Map.Strict.mergeA
-      Map.Strict.preserveMissing
-      Map.Strict.preserveMissing
-      (Map.Strict.zipWithAMatched constrain)
-      deps
-      (Map.Strict.map toPackageResolveState newDeps)
- where
-  constrain depName old new = do
-    let constraint = intersectRange old.constraint new.constraint
-    when (isEmptyRange constraint) $ do
-      liftIO . loggingService.debug . Text.intercalate "\n" $
-        [ "Conflict: " <> renderPackageId pkgId <> " <=> " <> depName
-        , "\tCurrent: " <> prettyCompiledRange old.constraint
-        , "\tNew:     " <> prettyCompiledRange new.constraint
-        ]
-      ValidateT.refute $ Set.singleton depName
-
-    pure old{constraint, origins = old.origins <> new.origins}
-
-  toPackageResolveState (range, compiledRange) =
-    PackageResolveState
-      { constraint = compiledRange
-      , locked = False
-      , origins =
-          NonEmpty.singleton $
-            PackageOrigin
-              { package = Just pkgId
-              , range = range
-              }
-      }
-
-{----- Validation -----}
-
-catchErrors :: (Monad m) => ValidateT e m a -> (e -> ValidateT e m a) -> ValidateT e m a
-catchErrors m f =
-  lift (runValidateT m) >>= \case
-    Right a -> pure a
-    Left e -> f e
-
-addErrors :: (Monad m, Monoid e) => e -> ValidateT e m a -> ValidateT e m a
-addErrors e1 = ValidateT.mapErrors (e1 <>)
-
-{----- Cached package info -----}
-
-data Cache k v = Cache
-  { cacheMapVar :: MVar (LRU k v)
-  , getVal :: k -> IO v
-  }
-
-initCache :: (MonadIO m, Ord k) => (k -> IO v) -> m (Cache k v)
-initCache getVal = do
-  cacheMapVar <- newMVar (LRU.newLRU $ Just 1000)
-  pure Cache{..}
-
-getCachedVal :: (MonadIO m, Ord k) => Cache k v -> k -> m v
-getCachedVal Cache{..} k =
-  liftIO . modifyMVar cacheMapVar $ \cacheMap -> do
-    let (cacheMap', mVal) = LRU.lookup k cacheMap
-    case mVal of
-      Just v -> do
-        pure (cacheMap', v)
-      Nothing -> do
-        v <- getVal k
-        pure (LRU.insert k v cacheMap', v)
-
-data PackageCache = PackageCache
-  { packageVersionCache :: Cache PackageName PackageIndex.PackageVersionInfo
-  , packageDependencyCache :: Cache PackageId PackageDeps
-  }
-
-initPackageCache ::
-  (MonadIO m) =>
-  (PackageName -> IO PackageIndex.PackageVersionInfo) ->
-  (PackageId -> IO PackageDeps) ->
-  m PackageCache
-initPackageCache getVersionInfo getDeps = do
-  packageVersionCache <- initCache getVersionInfo
-  packageDependencyCache <- initCache getDeps
-  pure PackageCache{..}
-
-getPackageVersionInfoCached :: (MonadIO m) => PackageCache -> PackageName -> m PackageIndex.PackageVersionInfo
-getPackageVersionInfoCached PackageCache{packageVersionCache} = getCachedVal packageVersionCache
-
-getPackageDepsCached :: (MonadIO m) => PackageCache -> PackageId -> m PackageDeps
-getPackageDepsCached PackageCache{packageDependencyCache} = getCachedVal packageDependencyCache
+  getVersion pkg =
+    case Map.lookup pkg versions of
+      Just v -> pure v
+      Nothing -> internalError $ "Unexpectedly found unsolved package after running pubgrub: " <> pkg

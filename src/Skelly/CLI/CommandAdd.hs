@@ -12,6 +12,7 @@
 
 module Skelly.CLI.CommandAdd (commandAdd) where
 
+import Data.Set qualified as Set
 import Data.Text qualified as Text
 import KDL qualified
 import Options.Applicative qualified as Opt
@@ -79,9 +80,9 @@ instance
         , getPreferredVersion = \env pkgName ->
             PackageIndex.withCursor packageIndexService $ \cursor -> do
               PackageIndex.PackageVersionInfo{..} <- PackageIndex.getPackageVersionInfo cursor pkgName
-              case Solver.sortVersions env pkgName preferredVersionRange availableVersions of
-                v : _ -> pure v
-                [] -> throwIO $ NoValidVersions pkgName availableVersions preferredVersionRange
+              case Solver.pickVersion env pkgName (Solver.toVersionSet preferredVersionRange) availableVersions of
+                Just v -> pure v
+                Nothing -> throwIO $ NoValidVersions pkgName (Set.toList availableVersions) preferredVersionRange
         }
 
 {----- Execution -----}

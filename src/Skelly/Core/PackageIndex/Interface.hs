@@ -16,9 +16,10 @@ module Skelly.Core.PackageIndex.Interface (
   getPackageInfo,
 ) where
 
+import Data.Set (Set)
 import Skelly.Core.Error (SkellyError (..))
 import Skelly.Core.Types.PackageId (PackageId, PackageName)
-import Skelly.Core.Types.Version (CompiledVersionRange, Version)
+import Skelly.Core.Types.Version (Version, VersionRange)
 import Skelly.Core.Utils.Cabal (FlagAssignment, PackageInfo (..))
 import UnliftIO.Exception (throwIO)
 
@@ -51,8 +52,8 @@ data PackageIndexCursor = PackageIndexCursor
   }
 
 data PackageVersionInfo = PackageVersionInfo
-  { availableVersions :: [Version]
-  , preferredVersionRange :: CompiledVersionRange
+  { availableVersions :: Set Version
+  , preferredVersionRange :: VersionRange
   }
 
 withCursor :: Service -> (PackageIndexCursor -> IO a) -> IO a
