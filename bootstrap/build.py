@@ -59,7 +59,7 @@ def init_build_dir():
 def get_cabal() -> str:
     cabal = shutil.which("cabal")
     if not cabal:
-        raise Exception("cabal not found")
+        raise RuntimeError("cabal not found")
     return cabal
 
 
@@ -216,7 +216,7 @@ class HsPackage(NamedTuple):
     def is_allowed_ghc_version(self, version: str) -> bool:
         version_info = tuple(int(x) for x in version.split("."))
         # TODO: parse bounds from self.config["skelly"]["toolchain"]["ghc"]
-        return version_info >= (9, 10) and version_info < (9, 12)
+        return version_info >= (9, 12) and version_info < (9, 14)
 
     def find_appropriate_ghc_version(self) -> str:
         ghcup_list = subprocess.run(
@@ -233,7 +233,7 @@ class HsPackage(NamedTuple):
             if self.is_allowed_ghc_version(version):
                 return version
 
-        raise Exception("Could not find a compatible GHC")
+        raise RuntimeError("Could not find a compatible GHC")
 
     def get_modules(self) -> list[str]:
         modules = []

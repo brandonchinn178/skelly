@@ -159,7 +159,7 @@ defaultCompilerEnv :: CompilerEnv
 defaultCompilerEnv =
   CompilerEnv.CompilerEnv
     { ghcPath = "/usr/local/bin/ghc"
-    , ghcVersion = makeVersion [9, 10, 1]
+    , ghcVersion = makeVersion [9, 12, 4]
     , ghcPkgPath = "/usr/local/bin/ghc-pkg"
     , ghcPkgList = Map.empty
     }

@@ -154,7 +154,7 @@ run service@Service{..} Options{..} = do
   bins <- resolveTargets' pkg.packageBinaries binTargets
 
   -- load build environment
-  let ghcVersion = makeVersion [9, 10, 1] -- TODO: decide version from hspackage.toml
+  let ghcVersion = makeVersion [9, 12, 4] -- TODO: decide version from hspackage.toml
   env <- loadCompilerEnv ghcVersion
   let distDir = packageDistDir projectDir (CompilerEnv.ghcVersion env)
 
