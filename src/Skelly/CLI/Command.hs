@@ -19,11 +19,11 @@ module Skelly.CLI.Command (
   genWebDocs,
 ) where
 
-import Data.HList (HList (..))
-import Data.HList qualified as HList
 import Data.Text (Text)
 import Options.Applicative qualified as Opt
 import Skelly.Core.Service (IsService)
+import Skelly.Core.Utils.HList (HList (..))
+import Skelly.Core.Utils.HList qualified as HList
 
 -- | The specification for a Skelly command.
 --

@@ -22,12 +22,12 @@ import Control.Monad.Trans.Reader qualified as Reader
 import Control.Monad.Trans.State (StateT, evalStateT)
 import Control.Monad.Trans.State qualified as State
 import Data.Dynamic (Dynamic, fromDynamic, toDyn)
-import Data.HList (HList)
-import Data.HList qualified as HList
 import Data.Map (Map)
 import Data.Map qualified as Map
 import Data.Proxy (Proxy (..))
 import Data.Typeable (TypeRep, Typeable, typeRep)
+import Skelly.Core.Utils.HList (HList)
+import Skelly.Core.Utils.HList qualified as HList
 
 -- TODO: Move to Skelly.Core.Service
 class (Typeable a) => IsService opts a where
@@ -47,7 +47,7 @@ runRegistryM opts =
     . (`runReaderT` opts)
     . unRegistryM
 
-type Has opts allOpts = HList.HOccurs opts (HList allOpts)
+type Has = HList.HOccurs
 
 getOpts :: (Has opts allOpts) => RegistryM allOpts opts
 getOpts = RegistryM $ Reader.asks HList.hOccurs

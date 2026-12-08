@@ -7,10 +7,10 @@ module Skelly.CLI.CommandBase (
   parseBaseOptions,
 ) where
 
-import Data.HList (HList (..))
 import Options.Applicative qualified as Opt
 import Skelly.Core.Logging qualified as Logging
 import Skelly.Core.PackageIndex qualified as PackageIndex
+import Skelly.Core.Utils.HList (HList (..))
 
 type BaseOptions = HList '[Logging.Options, PackageIndex.HackageOptions]
 
