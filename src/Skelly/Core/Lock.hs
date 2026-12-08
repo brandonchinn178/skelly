@@ -129,13 +129,13 @@ updateLockFile ::
 updateLockFile Service{..} env _ packages = do
   deps <- solveDeps env $ mergeDeps (Map.elems packages)
   let dependencies =
-        [ (packageId.name, info)
-        | Solver.SolvedPackage{..} <- deps
+        [ (solvedPkg.id.name, info)
+        | solvedPkg <- deps
         , let info =
                 LockFile.LockFileDepInfo
-                  { version = packageId.version
+                  { version = solvedPkg.id.version
                   , integrity = Crypto.hash ByteString.empty -- TODO: get checksum of all files
-                  , deps = packageDeps
+                  , deps = solvedPkg.deps
                   }
         ]
 

@@ -1,14 +1,5 @@
-{-# LANGUAGE FlexibleContexts #-}
-{-# LANGUAGE FlexibleInstances #-}
-{-# LANGUAGE LambdaCase #-}
-{-# LANGUAGE MultiParamTypeClasses #-}
-{-# LANGUAGE NamedFieldPuns #-}
 {-# LANGUAGE OverloadedRecordDot #-}
 {-# LANGUAGE OverloadedStrings #-}
-{-# LANGUAGE RankNTypes #-}
-{-# LANGUAGE RecordWildCards #-}
-{-# LANGUAGE TupleSections #-}
-{-# LANGUAGE TypeApplications #-}
 {-# LANGUAGE TypeFamilies #-}
 {-# LANGUAGE UndecidableInstances #-}
 {-# LANGUAGE NoFieldSelectors #-}
@@ -31,8 +22,8 @@ module Skelly.Core.Solver (
 ) where
 
 import Control.Applicative ((<|>))
-import Control.Monad (forM, when)
-import Data.Foldable qualified as Seq (toList)
+import Control.Monad (when)
+import Data.Graph qualified as Graph
 import Data.Interval qualified as Interval
 import Data.IntervalSet (IntervalSet)
 import Data.IntervalSet qualified as IntervalSet
@@ -42,7 +33,6 @@ import Data.Map (Map)
 import Data.Map qualified as Map
 import Data.Maybe (catMaybes, fromMaybe)
 import Data.Ord (Down (..))
-import Data.Sequence qualified as Seq
 import Data.Set (Set)
 import Data.Set qualified as Set
 import Data.Text (Text)
@@ -107,44 +97,70 @@ data Env = Env
   }
 
 data SolvedPackage = SolvedPackage
-  { packageId :: PackageId
-  , packageDeps :: PackageDeps
+  { id :: PackageId
+  , deps :: PackageDeps
   }
+  deriving (Show, Eq)
 
--- | Get the list of transitive dependencies in topological order, where
--- packages may not depend on any packages later in the list.
+-- | Get the list of transitive dependencies in reverse topological order, where
+-- a package appears after all packages it depends on.
 run :: Service -> Env -> PackageDeps -> IO [SolvedPackage]
 run service env initialDeps =
-  withCursor $ \cursor -> do
-    let getPackageDeps = makeGetPackageDeps service env cursor
-    let getPackageVersions = makeGetPackageVersions service cursor
-    let provider = makePubgrubProvider env getPackageDeps getPackageVersions
-    inputs <-
-      forM (Map.toList initialDeps) $ \(package, range) -> do
-        allVersions <- getPackageVersions package
-        let versions = restrictVersions range allVersions
-
-        -- https://github.com/tweag/pubgrub-hs/issues/9
-        when (PubGrub.isEmpty versions) $ do
-          throwIO . DependencyResolutionFailure . Text.intercalate "\n" $
-            [ "No versions available for " <> package <> " " <> renderVersionRange range
-            , "Got: " <> Text.intercalate ", " (map renderVersion $ Set.toList allVersions.versions)
-            ]
-
-        pure $
-          PubGrub.seed
-            (SolverFact_Request package range)
-            package
-            (PubGrub.Negative versions)
-    result <-
-      PubGrub.solve logger provider inputs >>= \case
-        Right result -> pure result
-        Left (PubGrub.NoSolution e) -> throwIO . DependencyResolutionFailure $ PubGrub.reportConflict pubgrubFormatter e
-        Left e -> internalError $ "Solver got unexpected error: " <> Text.show e
-    resolveDeps getPackageDeps (Map.keys initialDeps) result
+  withCursor $ \cursor -> run' service env cursor initialDeps
  where
   Service{withCursor} = service
+
+run' ::
+  Service ->
+  Env ->
+  PackageIndex.PackageIndexCursor ->
+  PackageDeps ->
+  IO [SolvedPackage]
+run' service env cursor initialDeps = do
+  inputs <- mapM toIncompat $ Map.toList initialDeps
+  packageVersions <-
+    PubGrub.solve logger provider inputs >>= \case
+      Right packageVersions -> pure packageVersions
+      Left (PubGrub.NoSolution e) -> throwIO . DependencyResolutionFailure $ PubGrub.reportConflict pubgrubFormatter e
+      Left e -> internalError $ "Solver got unexpected error: " <> Text.show e
+  topologicalSort <$> mapM toSolvedPackage (Map.toList packageVersions)
+ where
+  getPackageDeps = makeGetPackageDeps service env cursor
+  getPackageVersions = makeGetPackageVersions service cursor
+
   logger = makePubgrubLogger service
+  provider = makePubgrubProvider env getPackageDeps getPackageVersions
+
+  toIncompat (package, range) = do
+    allVersions <- getPackageVersions package
+    let versions = restrictVersions range allVersions
+
+    -- https://github.com/tweag/pubgrub-hs/issues/9
+    when (PubGrub.isEmpty versions) $ do
+      throwIO . DependencyResolutionFailure . Text.intercalate "\n" $
+        [ "No versions available for " <> package <> " " <> renderVersionRange range
+        , "Got: " <> Text.intercalate ", " (map renderVersion $ Set.toList allVersions.versions)
+        ]
+
+    pure $
+      PubGrub.seed
+        (SolverFact_Request package range)
+        package
+        (PubGrub.Negative versions)
+
+  toSolvedPackage (package, version) = do
+    deps <- getPackageDeps package version
+    pure
+      SolvedPackage
+        { id = PackageId package version
+        , deps = deps
+        }
+
+  topologicalSort pkgs =
+    Graph.flattenSCCs . Graph.stronglyConnComp $
+      [ (solvedPackage, solvedPackage.id.name, Map.keys solvedPackage.deps)
+      | solvedPackage <- pkgs
+      ]
 
 instance PubGrub.Domain PackageName where
   type ValueOf PackageName = Version
@@ -378,36 +394,3 @@ renderVersionSet = renderBoolOps . map renderBounds . IntervalSet.toList
 
   gteSymbol = "≥"
   lteSymbol = "≤"
-
-{----- Final resolution -----}
-
--- FIXME: the next package we choose needs to have no dependents in the queue
---        both for the initialDeps and in the loop step
-resolveDeps ::
-  GetPackageDeps ->
-  [PackageName] ->
-  Map PackageName Version ->
-  IO [SolvedPackage]
-resolveDeps getPackageDeps initialDeps versions = go Seq.empty Set.empty (Seq.fromList initialDeps)
- where
-  go acc seen = \case
-    Seq.Empty -> pure $ Seq.toList acc
-    pkg Seq.:<| rest
-      | pkg `Set.member` seen -> go acc seen rest
-      | otherwise -> do
-          version <- getVersion pkg
-          deps <- getPackageDeps pkg version
-          let solvedPkg =
-                SolvedPackage
-                  { packageId = PackageId pkg version
-                  , packageDeps = deps
-                  }
-          go
-            (acc Seq.|> solvedPkg)
-            (Set.insert pkg seen)
-            (rest <> Seq.fromList (Map.keys deps))
-
-  getVersion pkg =
-    case Map.lookup pkg versions of
-      Just v -> pure v
-      Nothing -> internalError $ "Unexpectedly found unsolved package after running pubgrub: " <> pkg

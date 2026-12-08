@@ -7,11 +7,14 @@
 {-# LANGUAGE TupleSections #-}
 
 import Control.Monad (forM_)
+import Control.Monad.IO.Class (liftIO)
 import Data.Bifunctor (first)
 import Data.Function ((&))
+import Data.List.NonEmpty qualified as NonEmpty
 import Data.Map (Map)
 import Data.Map qualified as Map
 import Data.Maybe (fromMaybe)
+import Data.Set qualified as Set
 import Data.Text (Text)
 import Data.Text qualified as Text
 import Skelly.Core.CompilerEnv (CompilerEnv)
@@ -63,13 +66,13 @@ spec = do
         , ("or", "< 1 || > 2")
         ]
       expected =
-        [ "and-1.1"
-        , "any-2"
-        , "exact-1.2.3"
-        , "gt-3.1"
-        , "lt-1.1"
+        [ "pvp-1.5.1"
         , "or-2.1"
-        , "pvp-1.5.1"
+        , "lt-1.1"
+        , "gt-3.1"
+        , "exact-1.2.3"
+        , "any-2"
+        , "and-1.1"
         ]
     runSolver (mkSimpleService index) input `shouldSatisfy` P.returns (P.eq expected)
 
@@ -97,9 +100,46 @@ spec = do
     runSolver (mkSimpleService index) [("foo", "> 100")]
       `shouldSatisfy` P.throws (P.eq $ DependencyResolutionFailure expectedError)
 
-  -- FIXME: test topological
-  -- FIXME: test helpful message with multiple backtracking failures
-  -- FIXME: test respects preferredVersionRange
+  prop "returns deps in reverse topological order" $ do
+    packages <- forAll $ do
+      fmap NonEmpty.fromList . Gen.shuffle . Set.toList
+        =<< Gen.set (Range.linear 1 20) (Gen.text (Range.linear 1 20) Gen.unicode)
+
+    let versionOne = makeVersion [1]
+    let solvedPackages =
+          [ SolvedPackage
+              { id = PackageId{name = pkg, version = versionOne}
+              , deps =
+                  case next of
+                    Just dep -> Map.singleton dep AnyVersion
+                    Nothing -> Map.empty
+              }
+          | (pkg, next) <-
+              zip
+                (NonEmpty.toList packages)
+                (map Just (NonEmpty.tail packages) <> [Nothing])
+          ]
+
+    let service =
+          defaultTestService
+            { getPackageDeps = \_ _ pkgId ->
+                case filter (\solvedPkg -> solvedPkg.id == pkgId) solvedPackages of
+                  solvedPkg : _ -> pure solvedPkg.deps
+                  [] -> error $ "No deps for " <> show pkgId
+            , getPackageVersionInfo = \_ _ ->
+                pure
+                  PackageIndex.PackageVersionInfo
+                    { availableVersions = Set.singleton versionOne
+                    , preferredVersionRange = AnyVersion
+                    }
+            }
+    let initialDeps = Map.singleton (NonEmpty.head packages) AnyVersion
+
+    result <- liftIO $ run service defaultEnv initialDeps
+    result `shouldBe` reverse solvedPackages
+
+  -- TODO: test helpful message with multiple backtracking failures
+  -- TODO: test respects preferredVersionRange
 
   describe "regression tests" $ do
     forM_ regressionTests $ \RegressionTest{..} ->
@@ -119,7 +159,7 @@ runSolver :: Service -> PackageDepsList -> IO [Text]
 runSolver service input = map renderSolvedPackageId <$> run service defaultEnv (toPackageDeps input)
 
 renderSolvedPackageId :: SolvedPackage -> Text
-renderSolvedPackageId SolvedPackage{packageId} = renderPackageId packageId
+renderSolvedPackageId solvedPkg = renderPackageId solvedPkg.id
 
 defaultEnv :: Env
 defaultEnv =
@@ -268,28 +308,27 @@ regressionTests =
           [ "base-1"
           ]
       }
-      -- FIXME: uncomment
-      -- , RegressionTest
-      --     { label = "backtracks from grandparent"
-      --     , index =
-      --         [ ("root-1", [("a", "*")])
-      --         , ("a-2", [("b", "> 1")]) -- The b <=> c conflict's cause is actually here
-      --         , ("a-1", [("b", "1")])
-      --         , ("b-2", [("c", "> 1")]) -- b <=> c conflict here
-      --         , ("b-1", [("c", "1")])
-      --         , ("c-2", [])
-      --         , ("c-1", [])
-      --         ]
-      --     , input =
-      --         [ ("root", "*")
-      --         , ("c", "1")
-      --         ]
-      --     , env = defaultEnv
-      --     , expected =
-      --         [ "c-1"
-      --         , "b-1"
-      --         , "a-1"
-      --         , "root-1"
-      --         ]
-      --     }
+  , RegressionTest
+      { label = "backtracks from grandparent"
+      , index =
+          [ ("root-1", [("a", "*")])
+          , ("a-2", [("b", "> 1")]) -- The b <=> c conflict's cause is actually here
+          , ("a-1", [("b", "1")])
+          , ("b-2", [("c", "> 1")]) -- b <=> c conflict here
+          , ("b-1", [("c", "1")])
+          , ("c-2", [])
+          , ("c-1", [])
+          ]
+      , input =
+          [ ("root", "*")
+          , ("c", "1")
+          ]
+      , env = defaultEnv
+      , expected =
+          [ "c-1"
+          , "b-1"
+          , "a-1"
+          , "root-1"
+          ]
+      }
   ]
