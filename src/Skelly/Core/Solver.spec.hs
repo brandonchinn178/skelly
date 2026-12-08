@@ -97,9 +97,21 @@ spec = do
     runSolver (mkSimpleService index) [("foo", "> 100")]
       `shouldSatisfy` P.throws (P.eq $ DependencyResolutionFailure expectedError)
 
-  -- FIXME: test topological
-  -- FIXME: test helpful message with multiple backtracking failures
-  -- FIXME: test respects preferredVersionRange
+  it "returns deps in topological order" $ do
+    let n = 20 :: Int
+        index =
+          [ ("pkg" <> Text.show i <> "-1.0", deps)
+          | i <- [1 .. n]
+          , let deps = if i < n then [("pkg" <> Text.show (i + 1), "*")] else []
+          ]
+    let expected =
+          [ "pkg" <> Text.show i <> "-1.0"
+          | i <- reverse [1 .. n]
+          ]
+    runSolver (mkSimpleService index) [("pkg1", "*")] `shouldSatisfy` P.returns (P.eq expected)
+
+  -- TODO: test helpful message with multiple backtracking failures
+  -- TODO: test respects preferredVersionRange
 
   describe "regression tests" $ do
     forM_ regressionTests $ \RegressionTest{..} ->
@@ -268,28 +280,27 @@ regressionTests =
           [ "base-1"
           ]
       }
-      -- FIXME: uncomment
-      -- , RegressionTest
-      --     { label = "backtracks from grandparent"
-      --     , index =
-      --         [ ("root-1", [("a", "*")])
-      --         , ("a-2", [("b", "> 1")]) -- The b <=> c conflict's cause is actually here
-      --         , ("a-1", [("b", "1")])
-      --         , ("b-2", [("c", "> 1")]) -- b <=> c conflict here
-      --         , ("b-1", [("c", "1")])
-      --         , ("c-2", [])
-      --         , ("c-1", [])
-      --         ]
-      --     , input =
-      --         [ ("root", "*")
-      --         , ("c", "1")
-      --         ]
-      --     , env = defaultEnv
-      --     , expected =
-      --         [ "c-1"
-      --         , "b-1"
-      --         , "a-1"
-      --         , "root-1"
-      --         ]
-      --     }
+  , RegressionTest
+      { label = "backtracks from grandparent"
+      , index =
+          [ ("root-1", [("a", "*")])
+          , ("a-2", [("b", "> 1")]) -- The b <=> c conflict's cause is actually here
+          , ("a-1", [("b", "1")])
+          , ("b-2", [("c", "> 1")]) -- b <=> c conflict here
+          , ("b-1", [("c", "1")])
+          , ("c-2", [])
+          , ("c-1", [])
+          ]
+      , input =
+          [ ("root", "*")
+          , ("c", "1")
+          ]
+      , env = defaultEnv
+      , expected =
+          [ "c-1"
+          , "b-1"
+          , "a-1"
+          , "root-1"
+          ]
+      }
   ]
