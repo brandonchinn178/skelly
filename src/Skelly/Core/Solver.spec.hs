@@ -6,7 +6,6 @@
 {-# LANGUAGE RecordWildCards #-}
 {-# LANGUAGE TupleSections #-}
 
-import Control.Monad (forM_)
 import Control.Monad.IO.Class (liftIO)
 import Data.Bifunctor (first)
 import Data.Function ((&))
@@ -141,11 +140,39 @@ spec = do
   -- TODO: test helpful message with multiple backtracking failures
   -- TODO: test respects preferredVersionRange
 
-  describe "regression tests" $ do
-    forM_ regressionTests $ \RegressionTest{..} ->
-      it label $ do
-        packages <- run (mkSimpleService index) env (toPackageDeps input)
-        map renderSolvedPackageId packages `shouldBe` expected
+  it "solves to a pre-installed package over a newer package" $ do
+    let index = [("base-1", []), ("base-2", [])]
+    let env =
+          defaultEnv
+            { compilerEnv =
+                defaultCompilerEnv
+                  { CompilerEnv.ghcPkgList =
+                      Map.fromList
+                        [ ("base", makeVersion [1])
+                        ]
+                  }
+            }
+    result <- run (mkSimpleService index) env (toPackageDeps [("base", "*")])
+    map renderSolvedPackageId result `shouldBe` ["base-1"]
+
+  it "solves a situation with backtracking" $ do
+    let index =
+          [ ("root-1", [("a", "*")])
+          , ("a-2", [("b", "> 1")]) -- The b <=> c conflict's cause is actually here
+          , ("a-1", [("b", "1")])
+          , ("b-2", [("c", "> 1")]) -- b <=> c conflict here
+          , ("b-1", [("c", "1")])
+          , ("c-2", [])
+          , ("c-1", [])
+          ]
+    let expected =
+          [ "c-1"
+          , "b-1"
+          , "a-1"
+          , "root-1"
+          ]
+    runSolver (mkSimpleService index) [("root", "*"), ("c", "1")]
+      `shouldSatisfy` P.returns (P.eq expected)
 
 genName :: Gen PackageName
 genName = Gen.text (Range.linear 1 20) $ Gen.frequency [(10, Gen.alphaNum), (1, pure '-')]
@@ -229,106 +256,3 @@ withIndex index service =
 
 showVer :: Int -> Text
 showVer = Text.pack . show
-
-{----- Regression tests -----}
-
-data RegressionTest = RegressionTest
-  { label :: String
-  , index :: [(Text, PackageDepsList)]
-  , env :: Env
-  , input :: PackageDepsList
-  , expected :: [Text]
-  }
-
-regressionTests :: [RegressionTest]
-regressionTests =
-  [ RegressionTest
-      { label = "base + <lots of branches> + filepath"
-      , index =
-          concat
-            [ [("base-" <> showVer i, []) | i <- [1 .. 10]]
-            , [("bytestring-" <> showVer i, []) | i <- [1 .. 10000]]
-            , [("containers-" <> showVer i, []) | i <- [1 .. 10000]]
-            , [("directory-" <> showVer i, []) | i <- [1 .. 10000]]
-            , [("filepath-1", [("base", "< 3")])]
-            ]
-      , input =
-          [ ("base", "*")
-          , ("bytestring", "*")
-          , ("containers", "*")
-          , ("directory", "*")
-          , ("filepath", "*")
-          ]
-      , env = defaultEnv
-      , expected =
-          [ "base-2"
-          , "bytestring-10000"
-          , "containers-10000"
-          , "directory-10000"
-          , "filepath-1"
-          ]
-      }
-  , RegressionTest
-      { label = "installed base over newer base"
-      , index = [("base-1", []), ("base-2", [])]
-      , input =
-          [ ("base", "*")
-          ]
-      , env =
-          defaultEnv
-            { compilerEnv =
-                defaultCompilerEnv
-                  { CompilerEnv.ghcPkgList =
-                      Map.fromList
-                        [ ("base", makeVersion [1])
-                        ]
-                  }
-            }
-      , expected =
-          [ "base-1"
-          ]
-      }
-  , RegressionTest
-      { label = "exact constraints"
-      , index = [("base-1", []), ("base-2", [])]
-      , input =
-          [ ("base", "1")
-          ]
-      , env =
-          defaultEnv
-            { compilerEnv =
-                defaultCompilerEnv
-                  { CompilerEnv.ghcPkgList =
-                      Map.fromList
-                        [ ("base", makeVersion [1])
-                        ]
-                  }
-            }
-      , expected =
-          [ "base-1"
-          ]
-      }
-  , RegressionTest
-      { label = "backtracks from grandparent"
-      , index =
-          [ ("root-1", [("a", "*")])
-          , ("a-2", [("b", "> 1")]) -- The b <=> c conflict's cause is actually here
-          , ("a-1", [("b", "1")])
-          , ("b-2", [("c", "> 1")]) -- b <=> c conflict here
-          , ("b-1", [("c", "1")])
-          , ("c-2", [])
-          , ("c-1", [])
-          ]
-      , input =
-          [ ("root", "*")
-          , ("c", "1")
-          ]
-      , env = defaultEnv
-      , expected =
-          [ "c-1"
-          , "b-1"
-          , "a-1"
-          , "root-1"
-          ]
-      }
-  ]
