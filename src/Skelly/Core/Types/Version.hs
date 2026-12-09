@@ -95,6 +95,7 @@ parseVersionRange = runReadP (parseAny +++ parseRange)
         [ VERSION_LT <$ token "<"
         , VERSION_LTE <$ token "<="
         , VERSION_NEQ <$ token "!="
+        , VERSION_EQ <$ token "="
         , pure VERSION_EQ
         , VERSION_GT <$ token ">"
         , VERSION_GTE <$ token ">="
@@ -123,7 +124,7 @@ renderVersionRange = go False
     VERSION_LT -> "< "
     VERSION_LTE -> "<= "
     VERSION_NEQ -> "!= "
-    VERSION_EQ -> ""
+    VERSION_EQ -> "= "
     VERSION_GT -> "> "
     VERSION_GTE -> ">= "
     VERSION_PVP_MAJOR -> "^"
