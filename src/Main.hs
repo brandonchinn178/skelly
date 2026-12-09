@@ -11,7 +11,9 @@ import Skelly.CLI.CommandClean
 import Skelly.CLI.CommandLock
 import Skelly.CLI.CommandRun
 import Skelly.CLI.CommandTest
+import Skelly.Core.Logging qualified as Logging
 import Skelly.Core.Service (loadServiceIO)
+import Skelly.Core.Utils.HList qualified as HList
 import System.Exit (exitFailure)
 import System.IO (hPutStrLn, stderr)
 import UnliftIO.Exception (SomeException (..), catch, displayException)
@@ -35,6 +37,7 @@ commandMain =
 main :: IO ()
 main = do
   ParsedCommand{cmdAction, cmdParsedOptions} <- parseCommand commandMain
+  Logging.init (HList.hOccurs cmdParsedOptions)
   service <- loadServiceIO cmdParsedOptions
   cmdAction service `catch` \(SomeException e) -> do
     -- unwrap SomeException to avoid outputting backtrace

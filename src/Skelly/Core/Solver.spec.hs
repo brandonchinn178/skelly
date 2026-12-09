@@ -19,7 +19,6 @@ import Data.Text qualified as Text
 import Skelly.Core.CompilerEnv (CompilerEnv)
 import Skelly.Core.CompilerEnv qualified as CompilerEnv
 import Skelly.Core.Error (SkellyError (DependencyResolutionFailure))
-import Skelly.Core.Logging qualified as Logging
 import Skelly.Core.PackageIndex qualified as PackageIndex
 import Skelly.Core.Types.PackageId (
   PackageId (..),
@@ -243,8 +242,7 @@ mkSimpleService index =
 defaultTestService :: Service
 defaultTestService =
   Service
-    { loggingService = Logging.disabledService
-    , withCursor = \f -> f (error "cursor unexpectedly evaluated")
+    { withCursor = \f -> f (error "cursor unexpectedly evaluated")
     , getPackageDeps = \_ _ -> error "getPackageDeps not implemented"
     , getPackageVersionInfo = \_ _ -> error "getPackageVersionInfo not implemented"
     }

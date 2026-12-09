@@ -16,7 +16,6 @@ import Data.Text (Text)
 import Data.Text qualified as Text
 import KDL qualified
 import Skelly.Core.Error (SkellyError (..))
-import Skelly.Core.Logging qualified as Logging
 import Skelly.Core.Utils.Config (findConfig)
 import Skelly.Core.Utils.KDL qualified as KDL
 import UnliftIO.Exception (throwIO)
@@ -30,8 +29,8 @@ data WorkspaceConfig = WorkspaceConfig
 
 type PackageFlags = Map Text [(Text, Bool)]
 
-load :: Logging.Service -> IO WorkspaceConfig
-load loggingService = findConfig loggingService "skelly.kdl" >>= loadFromFile
+load :: IO WorkspaceConfig
+load = findConfig "skelly.kdl" >>= loadFromFile
 
 loadFromFile :: FilePath -> IO WorkspaceConfig
 loadFromFile configPath =

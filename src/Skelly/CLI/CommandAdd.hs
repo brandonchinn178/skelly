@@ -65,18 +65,15 @@ commandAdd =
       _ -> Opt.readerError $ Text.unpack $ "Dependency specified with invalid format: " <> arg
 
 instance
-  ( IsService opts Logging.Service
-  , IsService opts PackageIndex.Service
+  ( IsService opts PackageIndex.Service
   ) =>
   IsService opts Service
   where
   initService = do
-    loggingService <- loadService
     packageIndexService <- loadService
     pure
       Service
-        { loggingService
-        , modifyRawConfig = PackageConfig.modify loggingService
+        { modifyRawConfig = PackageConfig.modify
         , getPreferredVersion = \env pkgName ->
             PackageIndex.withCursor packageIndexService $ \cursor -> do
               PackageIndex.PackageVersionInfo{..} <- PackageIndex.getPackageVersionInfo cursor pkgName
@@ -88,8 +85,7 @@ instance
 {----- Execution -----}
 
 data Service = Service
-  { loggingService :: Logging.Service
-  , modifyRawConfig :: (KDL.Document -> KDL.Document) -> IO ()
+  { modifyRawConfig :: (KDL.Document -> KDL.Document) -> IO ()
   , getPreferredVersion :: CompilerEnv -> PackageName -> IO Version
   }
 
@@ -115,7 +111,7 @@ run Service{..} Options{..} = do
         -- TODO: ensure version is compatible with other bounds
         -- TODO: if package already in deps, update the version
         Nothing -> VersionWithOp VERSION_PVP_MAJOR <$> getPreferredVersion env dep
-    loggingService.debug $
+    Logging.debug $
       "Adding dependency: " <> dep <> " => " <> renderVersionRange range
     pure (dep, range)
 

@@ -24,6 +24,7 @@ module Skelly.Core.Build (
 import Control.Monad (forM_, unless)
 import Data.Bifunctor (first)
 import Data.Either (partitionEithers)
+import Data.Function ((&))
 import Data.Graph qualified as Graph
 import Data.Map.Strict (Map)
 import Data.Map.Strict qualified as Map
@@ -68,29 +69,24 @@ import UnliftIO.Directory (createDirectoryIfMissing, doesDirectoryExist)
 import UnliftIO.Temporary (withSystemTempDirectory)
 
 data Service = Service
-  { loggingService :: Logging.Service
-  , pkgIndexService :: PackageIndex.Service
+  { pkgIndexService :: PackageIndex.Service
   , solveDeps :: Solver.Env -> Solver.PackageDeps -> IO [PackageId]
   , loadPackageConfig :: IO PackageConfig
   , loadCompilerEnv :: Version -> IO CompilerEnv
   }
 
 instance
-  ( IsService opts Logging.Service
-  , IsService opts PackageIndex.Service
-  ) =>
+  (IsService opts PackageIndex.Service) =>
   IsService opts Service
   where
   initService = do
-    loggingService <- loadService
     pkgIndexService <- loadService
     solverService <- loadService
     pure
       Service
-        { loggingService
-        , solveDeps = fmap (error "unimplemented") . Solver.run solverService
+        { solveDeps = fmap (error "unimplemented") . Solver.run solverService
         , pkgIndexService
-        , loadPackageConfig = PackageConfig.load loggingService
+        , loadPackageConfig = PackageConfig.load
         , loadCompilerEnv = CompilerEnv.loadCompilerEnv
         }
 
@@ -139,7 +135,7 @@ resolveTargets components = first collect . mapEither resolveTarget . toTargetsL
 {----- Run -----}
 
 run :: Service -> Options -> IO ()
-run service@Service{..} Options{..} = do
+run Service{..} Options{..} = do
   pkg <- loadPackageConfig
 
   -- resolve targets
@@ -148,7 +144,7 @@ run service@Service{..} Options{..} = do
       resolveTargets' components targets = do
         let (components', unknownTargets) = resolveTargets components targets
         unless (null unknownTargets) $ do
-          loggingService.warn $ "Unknown targets: " <> Text.intercalate ", " unknownTargets
+          Logging.warn $ "Unknown targets: " <> Text.intercalate ", " unknownTargets
         pure components'
   libs <- resolveTargets' pkg.packageLibraries libTargets
   bins <- resolveTargets' pkg.packageBinaries binTargets
@@ -164,10 +160,10 @@ run service@Service{..} Options{..} = do
     libDeps = map (.sharedInfo.dependencies) $ Map.elems libs
     binDeps = map (.sharedInfo.dependencies) $ Map.elems bins
     allDeps = Map.unionsWith VersionRangeAnd (libDeps <> binDeps)
-  loggingService.debug "Resolving dependencies..."
+  Logging.debug "Resolving dependencies..."
   -- allTransitiveDeps <- solveDeps env allDeps
   let allTransitiveDeps = undefined env allDeps :: [PackageId]
-  loggingService.debug $ "allTransitiveDeps = " <> Text.pack (show allTransitiveDeps)
+  Logging.debug $ "allTransitiveDeps = " <> Text.pack (show allTransitiveDeps)
 
   -- download deps
   depInfos <-
@@ -179,7 +175,7 @@ run service@Service{..} Options{..} = do
   libPlans <-
     flip mapM (Map.toList libs) $ \(name, libInfo) -> do
       let libraryId = PackageId{name, version = pkg.packageVersion}
-      getLibraryBuildPlan service libraryId libInfo
+      getLibraryBuildPlan libraryId libInfo
 
   -- rewrite binary files as module files
   let binDir = distDir </> "gen"
@@ -209,7 +205,7 @@ run service@Service{..} Options{..} = do
         | lib <- Map.elems pkg.packageLibraries
         , dir <- lib.sharedInfo.sourceDirs
         ]
-  ghcBuild loggingService env projectDir . concat $
+  ghcBuild env projectDir . concat $
     [ ["-odir", distDir </> "out"]
     , ["-hidir", distDir </> "out"]
     , ["-i" <> dir | DepInfo{..} <- depInfos, dir <- depSrcDirs]
@@ -221,7 +217,7 @@ run service@Service{..} Options{..} = do
   -- build binaries
   createDirectoryIfMissing True $ distDir </> "bin"
   forM_ binFiles $ \(binName, _, binModule, binNew) ->
-    ghcBuild loggingService env projectDir . concat $
+    ghcBuild env projectDir . concat $
       [ ["-odir", distDir </> "out"]
       , ["-hidir", distDir </> "out"]
       , ["-i" <> dir | DepInfo{..} <- depInfos, dir <- depSrcDirs]
@@ -278,11 +274,11 @@ data LibraryBuildPlan
   , librarySrcDirs :: [FilePath]
   }
 
-getLibraryBuildPlan :: Service -> PackageId -> PackageConfig.LibraryInfo -> IO LibraryBuildPlan
-getLibraryBuildPlan Service{..} libraryId libraryConfig = do
+getLibraryBuildPlan :: PackageId -> PackageConfig.LibraryInfo -> IO LibraryBuildPlan
+getLibraryBuildPlan libraryId libraryConfig = do
   -- find modules
   libraryModules <- filter (not . isMainModule . fst) . concat <$> mapM findModulesUnder sourceDirs
-  loggingService.debug $ "Found modules: " <> showModulesAndPaths libraryModules
+  Logging.debug $ "Found modules: " <> showModulesAndPaths libraryModules
 
   let librarySrcDirs = sourceDirs
 
@@ -299,15 +295,14 @@ findModulesUnder dir = mapMaybe parseModulePath' <$> listFiles defaultOpts dir
   parseModulePath' file = (,dir </> file) <$> parseModulePath file
 
 -- | Sort modules, where latter modules may import earlier modules.
-sortModules :: Logging.Service -> [(ModuleName, FilePath)] -> IO [(ModuleName, FilePath)]
-sortModules loggingService modulesWithPath = do
+sortModules :: [(ModuleName, FilePath)] -> IO [(ModuleName, FilePath)]
+sortModules modulesWithPath = do
   moduleToImports <-
     pooledForConcurrently modulesWithPath $ \(moduleName, path) -> do
       let importsLogger =
-            id
-              . Logging.addContext (renderModuleName moduleName)
-              . Logging.addContext "parse-imports"
-              $ loggingService
+            Logging.logger
+              & Logging.addContext "parse-imports"
+              & Logging.addContext (renderModuleName moduleName)
       importsLogger.debug "Running..."
       imports <- parseImports path <$> Text.readFile path
       importsLogger.debug "Finished"
@@ -324,9 +319,9 @@ sortModules loggingService modulesWithPath = do
 {----- GHC -----}
 
 -- TODO: log what modules are being built
-ghcBuild :: Logging.Service -> CompilerEnv -> FilePath -> [String] -> IO ()
-ghcBuild loggingService env cwd args' = withSystemTempDirectory "skelly-ghc" $ \tmpdir -> do
-  loggingService.debug $ "Running ghc: " <> (Text.pack . show) args
+ghcBuild :: CompilerEnv -> FilePath -> [String] -> IO ()
+ghcBuild env cwd args' = withSystemTempDirectory "skelly-ghc" $ \tmpdir -> do
+  Logging.debug $ "Running ghc: " <> (Text.pack . show) args
 
   let argFile = tmpdir </> "ghc-args"
   writeFile argFile (unlines args)
@@ -348,7 +343,7 @@ ghcBuild loggingService env cwd args' = withSystemTempDirectory "skelly-ghc" $ \
     -- TODO: -Wall
     -- TODO: -Werror for only local
     concat
-      [ case loggingService.logLevel of
+      [ case Logging.logger.logLevel of
           Logging.LevelDebug -> ["-v1"]
           Logging.LevelInfo -> ["-v1"]
           Logging.LevelWarn -> ["-v1"]

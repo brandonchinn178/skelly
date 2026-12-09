@@ -84,18 +84,15 @@ import UnliftIO.Exception (Exception, catchAny, displayException, handle, throwI
 {----- Service -----}
 
 data Service = Service
-  { loggingService :: Logging.Service
-  , httpLib :: HttpLib
+  { httpLib :: HttpLib
   }
 
 instance
-  ( IsService opts Logging.Service
-  , IsService opts HTTP.Service
+  ( IsService opts HTTP.Service
   ) =>
   IsService opts Service
   where
   initService = do
-    loggingService <- loadService
     httpLib <- mkHttpLib <$> loadService
     pure Service{..}
 
@@ -137,24 +134,24 @@ type Repository = Hackage.Repository Hackage.RemoteTemp
 
 -- | Provide a Repository
 withRepo :: Service -> RepoOptions -> (Repository -> IO a) -> IO a
-withRepo service@Service{..} opts f = wrapHackageErrors $
+withRepo service opts f = wrapHackageErrors $
   withRepoNoBootstrap service opts $ \repo -> do
     -- Initialize Hackage repo if running for the first time
     Hackage.requiresBootstrap repo >>= \case
       False -> pure ()
       True -> do
-        loggingService.debug "Bootstrapping chain of trust"
+        Logging.debug "Bootstrapping chain of trust"
         -- TODO: take bootstrap keys + threshold as input, if user wants to use
         -- their own keys, or if user is using their own Hackage server
         runBootstrap opts repo
 
-        loggingService.debug "Download Hackage repo for the first time"
+        Logging.debug "Download Hackage repo for the first time"
         updateMetadata repo
 
     whenMetadataExpired repo $ do
       updateMetadata repo `catchAny` \e -> do
-        loggingService.warn "Failed to update Hackage metadata, run `skelly cache update` manually."
-        loggingService.debug $ (Text.pack . displayException) e
+        Logging.warn "Failed to update Hackage metadata, run `skelly cache update` manually."
+        Logging.debug $ (Text.pack . displayException) e
 
     f repo
 
@@ -170,7 +167,7 @@ withRepoNoBootstrap Service{..} RepoOptions{..} =
     hackageCache
     Hackage.hackageRepoLayout
     Hackage.hackageIndexLayout
-    (mkHackageLogger loggingService)
+    hackageLogger
  where
   hackageHost = URI.uriRegName . fromMaybe URI.nullURIAuth . URI.uriAuthority $ hackageURI
   hackageCache =
@@ -304,9 +301,9 @@ mkHttpLib httpService =
   -- See <http://www.w3.org/Protocols/rfc2616/rfc2616-sec14.html>
   mkRangeHeader (from, upTo) = Char8.pack $ "bytes=" <> show from <> "-" <> show (upTo - 1)
 
-mkHackageLogger :: Logging.Service -> Hackage.LogMessage -> IO ()
-mkHackageLogger loggingService msg =
-  loggingService.log (toLogLevel msg) $
+hackageLogger :: Hackage.LogMessage -> IO ()
+hackageLogger msg =
+  Logging.log (toLogLevel msg) $
     "[Hackage] " <> Text.pack (Pretty.pretty msg)
  where
   toLogLevel = \case

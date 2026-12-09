@@ -32,7 +32,6 @@ import Skelly.Core.Lock.LockFile (
   writeLockFile,
  )
 import Skelly.Core.Lock.LockFile qualified as LockFile
-import Skelly.Core.Logging qualified as Logging
 import Skelly.Core.PackageConfig (PackageConfig)
 import Skelly.Core.PackageConfig qualified as PackageConfig
 import Skelly.Core.Paths (skellyLockFile)
@@ -50,18 +49,15 @@ import UnliftIO.Directory (doesFileExist, getCurrentDirectory)
 import UnliftIO.Exception (fromEither)
 
 data Service = Service
-  { loggingService :: Logging.Service
-  , solveDeps :: Solver.Env -> Map PackageName VersionRange -> IO [Solver.SolvedPackage]
+  { solveDeps :: Solver.Env -> Map PackageName VersionRange -> IO [Solver.SolvedPackage]
   }
 
 instance
-  ( IsService opts Logging.Service
-  , IsService opts Solver.Service
+  ( IsService opts Solver.Service
   ) =>
   IsService opts Service
   where
   initService = do
-    loggingService <- loadService
     solverService <- loadService
     let solveDeps = Solver.run solverService
     pure Service{..}
@@ -75,10 +71,10 @@ data Options = Options
 {----- Run -----}
 
 run :: Service -> Options -> IO ()
-run service@Service{..} _ = do
-  workspaceConfig <- WorkspaceConfig.load loggingService
+run service _ = do
+  workspaceConfig <- WorkspaceConfig.load
 
-  config <- PackageConfig.load loggingService
+  config <- PackageConfig.load
   packages <- fromEither $ Map.fromList <$> mapM toPackageInfo [config] -- TODO: load all configs in workspace
   let ghcVersion = makeVersion [9, 12, 4] -- TODO: decide version from hspackage.toml
   compilerEnv <- loadCompilerEnv ghcVersion
