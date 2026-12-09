@@ -5,9 +5,9 @@
 Skelly is an opinionated build system for Haskell.
 
 Features:
-* TOML configuration
+* Package configuration with [KDL](https://kdl.dev) in `hspackage.kdl`
 * Standardized file structure
-* Built-in test runner
+* Built-in test runner + formatter
 * CLI-driven workflow
 
 ## Usage
