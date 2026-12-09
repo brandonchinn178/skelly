@@ -174,6 +174,19 @@ spec = do
     runSolver (mkSimpleService index) [("root", "*"), ("c", "1")]
       `shouldSatisfy` P.returns (P.eq expected)
 
+  it "handles pseudo-packages" $ do
+    let index = [("text-2.1.5", [("system-cxx-std-lib", "*")])]
+    let env =
+          defaultEnv
+            { compilerEnv =
+                defaultCompilerEnv
+                  { CompilerEnv.ghcPkgList = Map.singleton "system-cxx-std-lib" (makeVersion [1])
+                  , CompilerEnv.pseudoPackages = Set.fromList ["system-cxx-std-lib"]
+                  }
+            }
+    result <- run (mkSimpleService index) env (toPackageDeps [("text", "*")])
+    map renderSolvedPackageId result `shouldBe` ["text-2.1.5"]
+
 genName :: Gen PackageName
 genName = Gen.text (Range.linear 1 20) $ Gen.frequency [(10, Gen.alphaNum), (1, pure '-')]
 
@@ -202,6 +215,7 @@ defaultCompilerEnv =
     , ghcVersion = makeVersion [9, 12, 4]
     , ghcPkgPath = "/usr/local/bin/ghc-pkg"
     , ghcPkgList = Map.empty
+    , pseudoPackages = Set.empty
     }
 
 toPackageDeps :: PackageDepsList -> Map PackageName VersionRange

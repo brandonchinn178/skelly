@@ -270,7 +270,7 @@ makePubgrubProvider env getPackageDeps getPackageVersions =
         pure (Just version, incompats)
  where
   mkIncompats package version = do
-    depsWithRange <- getPackageDeps package version
+    depsWithRange <- filterPseudoPackages <$> getPackageDeps package version
     deps <-
       flip Map.traverseWithKey depsWithRange $ \dep range -> do
         depVersions <- restrictVersions range <$> getPackageVersions dep
@@ -286,6 +286,8 @@ makePubgrubProvider env getPackageDeps getPackageVersions =
           ]
       | (dep, (depRange, depVersionSet)) <- Map.toList deps
       ]
+
+  filterPseudoPackages = flip (Set.foldr Map.delete) env.compilerEnv.pseudoPackages
 
 -- https://github.com/tweag/pubgrub-hs/issues/8
 type LogAction m a = forall x. (Monoid x) => x

@@ -12,6 +12,8 @@ module Skelly.Core.CompilerEnv (
 import Control.Monad (unless)
 import Data.Map (Map)
 import Data.Map qualified as Map
+import Data.Set (Set)
+import Data.Set qualified as Set
 import Data.Text qualified as Text
 import Skelly.Core.Error (SkellyError (..))
 import Skelly.Core.Types.PackageId (
@@ -19,7 +21,7 @@ import Skelly.Core.Types.PackageId (
   PackageName,
   parsePackageId,
  )
-import Skelly.Core.Types.Version (Version, parseVersion, renderVersion)
+import Skelly.Core.Types.Version (Version, makeVersion, parseVersion, renderVersion)
 import System.Directory (canonicalizePath, doesFileExist, findExecutables)
 import System.FilePath (takeDirectory, (</>))
 import System.Process (readProcess)
@@ -30,6 +32,7 @@ data CompilerEnv = CompilerEnv
   , ghcVersion :: Version
   , ghcPkgPath :: FilePath
   , ghcPkgList :: Map PackageName Version
+  , pseudoPackages :: Set PackageName
   }
 
 -- | Load the environment for the given version of GHC.
@@ -44,6 +47,7 @@ loadCompilerEnv ghcVersion = do
       , ghcVersion
       , ghcPkgPath
       , ghcPkgList
+      , pseudoPackages
       }
  where
   findGhc = do
@@ -76,6 +80,13 @@ loadCompilerEnv ghcVersion = do
     pure . Map.fromList $
       [ (pkgId.name, pkgId.version)
       | Just pkgId <- map parsePackageId pkgs
+      ]
+
+  -- Packages shipped with ghc-pkg but aren't on Hackage
+  pseudoPackages =
+    Set.fromList . concat $
+      [ ["rts"]
+      , if ghcVersion >= makeVersion [9, 4] then ["system-cxx-std-lib"] else []
       ]
 
   readLines cmd args =

@@ -71,6 +71,7 @@ data PackageInfo = PackageInfo
   , packageDependencies :: Map Text VersionRange
   , packageDefaultExtensions :: [Text]
   }
+  deriving (Show)
 
 type FlagAssignment = [(Text, Bool)]
 
