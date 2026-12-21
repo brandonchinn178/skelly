@@ -86,20 +86,19 @@ loadFromFile path =
 
 decoder :: KDL.DocumentDecoder PackageConfig
 decoder = KDL.document $ do
-  KDL.nodeWith "package" $ do
-    packageName <- KDL.children $ KDL.argAt "name"
-    packageVersion <- KDL.children $ KDL.argAt "version"
-    packageToolchainGHC <- KDL.children . KDL.nodeWith "toolchain" . KDL.children $ KDL.argAt "ghc"
-    packageDependencies <- KDL.children . KDL.nodeWith "dependencies" . KDL.children $ KDL.remainingUniqueNodesWith KDL.arg
-    packageLibraries <- decodeLibraries packageDependencies
-    packageBinaries <- decodeBinaries packageDependencies
-    pure PackageConfig{..}
+  packageName <- KDL.argAt "name"
+  packageVersion <- KDL.argAt "version"
+  packageToolchainGHC <- KDL.nodeWith "toolchain" . KDL.children $ KDL.argAt "ghc"
+  packageDependencies <- KDL.nodeWith "dependencies" . KDL.children $ KDL.remainingUniqueNodesWith KDL.arg
+  packageLibraries <- decodeLibraries packageDependencies
+  packageBinaries <- decodeBinaries packageDependencies
+  pure PackageConfig{..}
  where
   -- TODO: parse from [[skelly.lib]]
   -- TODO: get deps in [skelly.lib.dependencies] if present
   -- TODO: default name: same name as package
   -- TODO: error if duplicate names
-  decodeLibraries :: DependencyMap -> KDL.NodeDecoder (Map PackageName LibraryInfo)
+  decodeLibraries :: DependencyMap -> KDL.NodeListDecoder (Map PackageName LibraryInfo)
   decodeLibraries deps =
     pure . Map.singleton "skelly" $
       LibraryInfo
@@ -120,7 +119,7 @@ decoder = KDL.document $ do
   --         if directory exists => [src/bin/<name>/]
   --         otherwise => []
   -- TODO: error if duplicate names
-  decodeBinaries :: DependencyMap -> KDL.NodeDecoder (Map PackageName BinaryInfo)
+  decodeBinaries :: DependencyMap -> KDL.NodeListDecoder (Map PackageName BinaryInfo)
   decodeBinaries deps =
     pure . Map.singleton "skelly" $
       BinaryInfo

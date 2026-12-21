@@ -175,8 +175,8 @@ class HsPackage(NamedTuple):
     # TODO: Replace with `skelly gen-cabal`
     def write_cabal(self, file: Path) -> None:
         # header + metadata
-        name = self.config["package"]["name"].args[0]
-        version = self.config["package"]["version"].args[0]
+        name = self.config["name"].args[0]
+        version = self.config["version"].args[0]
         lines = [
             f"cabal-version: 2.4",
             f"name: {name}",
@@ -187,7 +187,7 @@ class HsPackage(NamedTuple):
         modules = self.get_modules()
         lib_deps = [
             f"{dep.name} {_rewrite_range(dep.args[0])}"
-            for dep in self.config["package"]["dependencies"].nodes
+            for dep in self.config["dependencies"].nodes
         ]
         lines += [
             f"library",
@@ -215,7 +215,7 @@ class HsPackage(NamedTuple):
 
     def is_allowed_ghc_version(self, version: str) -> bool:
         version_info = tuple(int(x) for x in version.split("."))
-        # TODO: parse bounds from self.config["skelly"]["toolchain"]["ghc"]
+        # TODO: parse bounds from self.config["toolchain"]["ghc"]
         return version_info >= (9, 12) and version_info < (9, 14)
 
     def find_appropriate_ghc_version(self) -> str:
