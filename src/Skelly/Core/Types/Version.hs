@@ -2,6 +2,7 @@
 {-# LANGUAGE OverloadedRecordDot #-}
 {-# LANGUAGE OverloadedStrings #-}
 {-# LANGUAGE NoFieldSelectors #-}
+{-# OPTIONS_GHC -Wno-orphans #-}
 
 module Skelly.Core.Types.Version (
   -- * Version
@@ -24,6 +25,7 @@ import Data.Text (Text)
 import Data.Text qualified as Text
 import Data.Version (Version, makeVersion)
 import Data.Version qualified as Version
+import KDL qualified
 import Text.ParserCombinators.ReadP (ReadP, readP_to_S, (+++))
 import Text.ParserCombinators.ReadP qualified as ReadP
 
@@ -40,6 +42,11 @@ parseVersion = runReadP Version.parseVersion
 renderVersion :: Version -> Text
 renderVersion = Text.pack . Version.showVersion
 
+instance KDL.DecodeValue Version where
+  valueDecoder = KDL.withDecoder KDL.text $ \s ->
+    maybe (KDL.failM $ "Invalid version: " <> s) pure $
+      parseVersion s
+
 data VersionRange
   = AnyVersion
   | VersionWithOp VersionOp Version
@@ -52,6 +59,10 @@ instance Aeson.ToJSON VersionRange where
 instance Aeson.FromJSON VersionRange where
   parseJSON = Aeson.withText "VersionRange" $ \s ->
     maybe (fail "Invalid VersionRange") pure $
+      parseVersionRange s
+instance KDL.DecodeValue VersionRange where
+  valueDecoder = KDL.withDecoder KDL.text $ \s ->
+    maybe (KDL.failM $ "Invalid version range: " <> s) pure $
       parseVersionRange s
 
 data VersionOp

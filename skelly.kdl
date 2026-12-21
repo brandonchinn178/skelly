@@ -3,3 +3,10 @@ flags {
     hackage-security "cabal-syntax"
     unix "os-string"
 }
+
+dependencyOverrides {
+    template-haskell {
+        // https://gitlab.haskell.org/ghc/ghc/-/work_items/28342
+        ghc-boot-th "*"
+    }
+}

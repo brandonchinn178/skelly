@@ -5,7 +5,6 @@
 {-# LANGUAGE OverloadedStrings #-}
 {-# LANGUAGE RecordWildCards #-}
 {-# LANGUAGE NoFieldSelectors #-}
-{-# OPTIONS_GHC -Wno-orphans #-}
 
 module Skelly.Core.PackageConfig (
   -- * PackageConfig
@@ -30,8 +29,6 @@ import Skelly.Core.Types.PackageId (PackageName)
 import Skelly.Core.Types.Version (
   Version,
   VersionRange (VersionRangeAnd),
-  parseVersion,
-  parseVersionRange,
  )
 import Skelly.Core.Utils.Config (findConfig)
 import Skelly.Core.Utils.KDL qualified as KDL
@@ -134,16 +131,6 @@ decoder = KDL.document $ do
               }
         , mainFile = "src/Main.hs"
         }
-
-instance KDL.DecodeValue Version where
-  valueDecoder = KDL.withDecoder KDL.text $ \s ->
-    maybe (KDL.failM $ "Invalid version: " <> s) pure $
-      parseVersion s
-
-instance KDL.DecodeValue VersionRange where
-  valueDecoder = KDL.withDecoder KDL.text $ \s ->
-    maybe (KDL.failM $ "Invalid version range: " <> s) pure $
-      parseVersionRange s
 
 {----- Modify a config -----}
 

@@ -62,7 +62,7 @@ import Skelly.Core.Types.Version (
   renderVersionRange,
  )
 import Skelly.Core.Utils.Cabal (FlagAssignment)
-import Skelly.Core.WorkspaceConfig (PackageFlags)
+import Skelly.Core.WorkspaceConfig (DependencyOverrides, PackageFlags)
 import UnliftIO.Exception (throwIO)
 
 type PackageDeps = Map PackageName VersionRange
@@ -94,6 +94,7 @@ instance
 data Env = Env
   { compilerEnv :: CompilerEnv
   , packageFlags :: PackageFlags
+  , dependencyOverrides :: DependencyOverrides
   }
 
 data SolvedPackage = SolvedPackage
@@ -239,7 +240,13 @@ makeGetPackageDeps service env cursor = getPackageDeps
  where
   getPackageDeps package version = do
     let flags = Map.findWithDefault [] package env.packageFlags
-    service.getPackageDeps cursor flags (PackageId package version)
+    deps <- service.getPackageDeps cursor flags (PackageId package version)
+    pure . withOverrides package $ deps
+
+  withOverrides package =
+    case Map.lookup package env.dependencyOverrides of
+      Just overrides -> Map.union overrides
+      Nothing -> id
 
 type GetPackageVersions = PackageName -> IO PackageVersions
 

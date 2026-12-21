@@ -85,7 +85,8 @@ run service@Service{..} _ = do
   let env =
         Solver.Env
           { compilerEnv
-          , packageFlags = WorkspaceConfig.packageFlags workspaceConfig
+          , packageFlags = workspaceConfig.packageFlags
+          , dependencyOverrides = workspaceConfig.dependencyOverrides
           }
 
   lockExists <- doesFileExist lockFilePath
