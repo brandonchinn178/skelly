@@ -141,7 +141,7 @@ updateLockFile Service{..} env _ packages = do
 
   pure
     LockFile.LockFile
-      { ghcVersion = CompilerEnv.ghcVersion compilerEnv
+      { ghcVersion = compilerEnv.ghcVersion
       , packages
       , dependencies = Map.fromList dependencies
       }

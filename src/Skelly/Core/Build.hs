@@ -41,6 +41,7 @@ import Skelly.Core.PackageConfig qualified as PackageConfig
 import Skelly.Core.PackageIndex qualified as PackageIndex
 import Skelly.Core.Parse (parseImports)
 import Skelly.Core.Paths (packageDistDir, skellyCacheDir)
+import Skelly.Core.ProjectConfig qualified as ProjectConfig
 import Skelly.Core.Service (IsService (..), loadService)
 import Skelly.Core.Solver qualified as Solver
 import Skelly.Core.Types.PackageId (PackageId (PackageId), renderPackageId)
@@ -88,7 +89,7 @@ instance
     pure
       Service
         { loggingService
-        , solveDeps = fmap (error "unimplemented") . Solver.run solverService
+        , solveDeps = \env deps -> map (.id) <$> Solver.run solverService env deps
         , pkgIndexService
         , loadPackageConfig = PackageConfig.load loggingService
         , loadCompilerEnv = CompilerEnv.loadCompilerEnv
@@ -140,6 +141,7 @@ resolveTargets components = first collect . mapEither resolveTarget . toTargetsL
 
 run :: Service -> Options -> IO ()
 run service@Service{..} Options{..} = do
+  projectConfig <- ProjectConfig.load loggingService
   pkg <- loadPackageConfig
 
   -- resolve targets
@@ -155,8 +157,8 @@ run service@Service{..} Options{..} = do
 
   -- load build environment
   let ghcVersion = makeVersion [9, 12, 4] -- TODO: decide version from hspackage.kdl
-  env <- loadCompilerEnv ghcVersion
-  let distDir = packageDistDir projectDir (CompilerEnv.ghcVersion env)
+  compilerEnv <- loadCompilerEnv ghcVersion
+  let distDir = packageDistDir projectDir compilerEnv.ghcVersion
 
   -- TODO: check for Hackage updates
   -- TODO: getOrCreate lock file
@@ -165,8 +167,14 @@ run service@Service{..} Options{..} = do
     binDeps = map (.sharedInfo.dependencies) $ Map.elems bins
     allDeps = Map.unionsWith VersionRangeAnd (libDeps <> binDeps)
   loggingService.debug "Resolving dependencies..."
-  -- allTransitiveDeps <- solveDeps env allDeps
-  let allTransitiveDeps = undefined env allDeps :: [PackageId]
+  allTransitiveDeps <-
+    solveDeps
+      Solver.Env
+        { compilerEnv
+        , packageFlags = projectConfig.packageFlags
+        , dependencyOverrides = projectConfig.dependencyOverrides
+        }
+      allDeps
   loggingService.debug $ "allTransitiveDeps = " <> Text.pack (show allTransitiveDeps)
 
   -- download deps
@@ -180,6 +188,7 @@ run service@Service{..} Options{..} = do
     flip mapM (Map.toList libs) $ \(name, libInfo) -> do
       let libraryId = PackageId{name, version = pkg.packageVersion}
       getLibraryBuildPlan service libraryId libInfo
+  -- TODO: desugar _.hs files
 
   -- rewrite binary files as module files
   let binDir = distDir </> "gen"
@@ -209,7 +218,10 @@ run service@Service{..} Options{..} = do
         | lib <- Map.elems pkg.packageLibraries
         , dir <- lib.sharedInfo.sourceDirs
         ]
-  ghcBuild loggingService env projectDir . concat $
+  -- TODO: remove -odir so that deps object files are stored in global cache.
+  --       instead, put lib modules into dist/ghc-*/gen/ then explicitly copy
+  --       outputs to dist/out/
+  ghcBuild loggingService compilerEnv projectDir . concat $
     [ ["-odir", distDir </> "out"]
     , ["-hidir", distDir </> "out"]
     , ["-i" <> dir | DepInfo{..} <- depInfos, dir <- depSrcDirs]
@@ -221,7 +233,7 @@ run service@Service{..} Options{..} = do
   -- build binaries
   createDirectoryIfMissing True $ distDir </> "bin"
   forM_ binFiles $ \(binName, _, binModule, binNew) ->
-    ghcBuild loggingService env projectDir . concat $
+    ghcBuild loggingService compilerEnv projectDir . concat $
       [ ["-odir", distDir </> "out"]
       , ["-hidir", distDir </> "out"]
       , ["-i" <> dir | DepInfo{..} <- depInfos, dir <- depSrcDirs]
@@ -258,6 +270,8 @@ downloadDep index cursor pkgId = do
       forM_ modules $ \(_, fp) ->
         Text.writeFile fp . (header <>) =<< Text.readFile fp
 
+  -- TODO: run cpphs with -D options from .cabal file
+  -- TODO: rewrite relative #include paths
   -- TODO: write autogen cabal files
 
   pure
@@ -265,6 +279,7 @@ downloadDep index cursor pkgId = do
       { depSrcDirs = srcDirs
       }
  where
+  -- TODO: include hash of package id + inputs (e.g. CPP options)
   dest = skellyCacheDir </> "packages" </> (Text.unpack . renderPackageId) pkgId
 
 {----- Build library -----}
@@ -325,14 +340,14 @@ sortModules loggingService modulesWithPath = do
 
 -- TODO: log what modules are being built
 ghcBuild :: Logging.Service -> CompilerEnv -> FilePath -> [String] -> IO ()
-ghcBuild loggingService env cwd args' = withSystemTempDirectory "skelly-ghc" $ \tmpdir -> do
+ghcBuild loggingService compilerEnv cwd args' = withSystemTempDirectory "skelly-ghc" $ \tmpdir -> do
   loggingService.debug $ "Running ghc: " <> (Text.pack . show) args
 
   let argFile = tmpdir </> "ghc-args"
   writeFile argFile (unlines args)
 
   let ghcProc =
-        (Process.proc (CompilerEnv.ghcPath env) ["@" <> argFile])
+        (Process.proc compilerEnv.ghcPath ["@" <> argFile])
           { Process.delegate_ctlc = True
           , Process.cwd = Just cwd
           }

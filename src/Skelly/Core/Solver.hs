@@ -343,7 +343,7 @@ pickVersion compilerEnv pkgName preferredVersionRange allVersions =
     | otherwise = 100
 
   -- TODO: Instead of loading from ghc-pkg, use https://github.com/commercialhaskell/stackage-content/blob/master/stack/global-hints.yaml
-  installedVersion = Map.lookup pkgName (CompilerEnv.ghcPkgList compilerEnv)
+  installedVersion = Map.lookup pkgName compilerEnv.ghcPkgList
 
 {----- VersionSet -----}
 
