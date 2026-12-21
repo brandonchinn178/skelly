@@ -118,7 +118,7 @@ parseVersionRange = runReadP (parseAny +++ parseRange)
   token s = ReadP.string s <* ReadP.skipSpaces
 
 renderVersionRange :: VersionRange -> Text
-renderVersionRange = go False
+renderVersionRange = go False . simplifyVersionRange
  where
   go needsParens = \case
     AnyVersion -> "*"
@@ -139,3 +139,22 @@ renderVersionRange = go False
     VERSION_GT -> "> "
     VERSION_GTE -> ">= "
     VERSION_PVP_MAJOR -> "^"
+
+simplifyVersionRange :: VersionRange -> VersionRange
+simplifyVersionRange = go
+ where
+  go = \case
+    VersionRangeOr (VersionWithOp op1 v) (VersionWithOp op2 v')
+      | v == v'
+      , Just op' <- mergeOrOps op1 op2 ->
+          VersionWithOp op' v
+    VersionRangeOr l r -> VersionRangeOr (go l) (go r)
+    VersionRangeAnd l r -> VersionRangeAnd (go l) (go r)
+    r -> r
+
+  mergeOrOps = \cases
+    VERSION_LT VERSION_EQ -> Just VERSION_LTE
+    VERSION_EQ VERSION_LT -> Just VERSION_LTE
+    VERSION_GT VERSION_EQ -> Just VERSION_GTE
+    VERSION_EQ VERSION_GT -> Just VERSION_GTE
+    _ _ -> Nothing
