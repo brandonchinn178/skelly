@@ -82,7 +82,9 @@ bin {
 
 ### Toolchain configuration
 
-GHC version may be specified under `toolchain`. TODO
+GHC version may be specified under `toolchain`. This determines the versions of GHC package resolution in `skelly.lock` is handled for.
+
+Skelly does not install GHC for you; use `ghcup` to install GHC and put it on PATH. Skelly will check the currently set GHC against the toolchain version range and use it if it's supported.
 
 ### Library configuration
 
@@ -91,13 +93,37 @@ All library files should be found in `src` by default, which may be overridden w
 By default, all modules are exposed. Modules may be hidden with:
 
 ```kdl
-hidden-modules {
-    MyLibrary.Hidden.Foo
-    MyLibrary.Hidden.Bar
+modules {
+    hidden {
+        MyLibrary.Hidden.Foo
+        MyLibrary.Hidden.Bar
+    }
 }
 ```
 
-Alternatively, modules may be explicitly exposed with `exposed-modules`.
+Alternatively, modules may be explicitly exposed with
+
+```kdl
+modules {
+    exposed {
+        MyLibrary
+        MyLibrary.Foo
+
+        // MyLibrary.Bar and all submodules
+        MyLibrary.Bar.*
+    }
+}
+```
+
+Modules may specify conditions
+
+```kdl
+modules {
+    exposed {
+        MyLibrary.LinuxOnly { when { os "linux" } }
+    }
+}
+```
 
 ### Binary configuration
 
@@ -130,7 +156,7 @@ skelly {
         }
 
         // Override dependency bounds
-        dependencyOverrides {
+        dependency-overrides {
             bar {
                 base "*"
             }
@@ -144,7 +170,7 @@ skelly {
 
     // Extra dependencies to install for development.
     // Name is arbitrary
-    devDependencies "lint" {
+    dev-dependencies "lint" {
         hlint = "*"
         stan = "*"
     }
@@ -228,10 +254,43 @@ foo "(>= 1.2.3 && < 1.6) || > 1.7"
 foo "^1.2.3" // Shorthand for "up to next PVP"; i.e. ">= 1.2.3 && < 1.3"
 ```
 
-Dependencies may also specify if they're test-only.
+Dependencies may also specify attributes:
 
 ```kdl
-foo "*" { test-only }
+// Only included in tests
+foo "*" { when { test } }
+
+// Only if flag is set/unset
+foo "*" { when { flag "my-flag" } }
+foo "*" { when { flag "-my-flag" } }
+
+// Only for platform
+foo "*" { when { os "darwin" } }
+foo "*" { when { arch "!x86_64" } }
+
+// Only for GHC versions
+foo "*" { when { impl ghc "< 9.12" } }
+
+// Combining conditions
+foo "*" {
+    when {
+        // Implicitly joined with AND
+        os "darwin"
+        arch "!x86_64"
+
+        // Explicitly joined with AND
+        and {
+            os "darwin"
+            arch "!x86_64"
+        }
+
+        // Joined with OR
+        or {
+            os "darwin"
+            arch "!x86_64"
+        }
+    }
+}
 ```
 
 The top-level `dependencies` is shared by the main library (not sublibraries) and binaries. Binaries may specify additional dependencies that override shared dependencies (if conflict). Sublibraries may omit version ranges, which inherit from the main library, but will not automatically inherit dependencies not named.
@@ -297,7 +356,8 @@ Skelly commands also take in a `--unlock` flag, which will ignore `skelly.lock` 
 `skelly fmt` uses [Tilia](https://github.com/mrkkrp/tilia) to format your code. Tilia options may be specified in `hsproject.kdl`:
 
 ```kdl
-tilia {
+// If version is not specified, it defaults to a hardcoded version bundled in Skelly
+tilia version=1.3.0 {
     column-limit 100
     leading-commas #true
 }
