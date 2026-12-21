@@ -129,13 +129,13 @@ parseCabalFile flags packageId input = do
       | (flag, enabled) <- flags
       ]
 
-  -- TODO: read "Target platform" from `ghc --info` (store in CompilerEnv)
+  -- TODO: find all ConfVars in GenericPackageDescription, find all OS/Arch mentioned, return PackageInfo for each OS/Arch
   platform = Cabal.buildPlatform
 
   -- TODO: get actual GHC version from CompilerEnv
   compilerInfo =
     Cabal.CompilerInfo
-      { compilerInfoId = Cabal.CompilerId Cabal.GHC (Cabal.mkVersion [9, 10, 1])
+      { compilerInfoId = Cabal.CompilerId Cabal.GHC (Cabal.mkVersion [9, 12, 4])
       , compilerInfoAbiTag = Cabal.NoAbiTag
       , compilerInfoCompat = Nothing
       , compilerInfoLanguages = Nothing

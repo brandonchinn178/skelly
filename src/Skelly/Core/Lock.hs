@@ -11,7 +11,6 @@
 module Skelly.Core.Lock (
   -- * Service
   Service (..),
-  initService,
 
   -- * Methods
   run,
@@ -80,7 +79,7 @@ run service@Service{..} _ = do
 
   config <- PackageConfig.load loggingService
   packages <- fromEither $ Map.fromList <$> mapM toPackageInfo [config] -- TODO: load all configs in workspace
-  let ghcVersion = makeVersion [9, 12, 4] -- TODO: decide version from hspackage.toml
+  let ghcVersion = makeVersion [9, 12, 4] -- TODO: decide version from hspackage.kdl
   compilerEnv <- loadCompilerEnv ghcVersion
   let env =
         Solver.Env
@@ -107,7 +106,7 @@ run service@Service{..} _ = do
     LockFileUpToDate -> do
       putStrLn "Lock file up-to-date."
  where
-  -- TODO: get actual directory where the hsproject.toml file is
+  -- TODO: get actual directory where the hsproject.kdl file is
   projectDir = unsafePerformIO getCurrentDirectory
   lockFilePath = projectDir </> skellyLockFile
 

@@ -1,5 +1,8 @@
 # Skelly
 
+> [!WARNING]
+> Skelly is still in development. This doc is currently aspirational; some parts may not be implemented yet.
+
 <img src="assets/mascot.jpg" height="200px" align="left" hspace="20" />
 
 Skelly is an opinionated build system for Haskell.
@@ -12,7 +15,7 @@ Features:
 
 ## Usage
 
-TODO
+See [GUIDE.md](/GUIDE.md).
 
 ## Bootstrap
 

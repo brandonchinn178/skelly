@@ -12,7 +12,6 @@ module Skelly.Core.Logging (
   -- * Service
   Service (..),
   Options (..),
-  initService,
 
   -- ** Modifiers
   modifyMessage,

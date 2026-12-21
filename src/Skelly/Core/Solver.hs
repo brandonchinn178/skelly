@@ -10,7 +10,6 @@ This module uses pubgrub-hs to run dependency resolution.
 -}
 module Skelly.Core.Solver (
   Service (..),
-  initService,
   Env (..),
   SolvedPackage (..),
   run,
@@ -92,7 +91,7 @@ instance
         }
 
 data Env = Env
-  { compilerEnv :: CompilerEnv
+  { compilerEnv :: CompilerEnv -- TODO: lock file should be for all supported GHC versions
   , packageFlags :: PackageFlags
   , dependencyOverrides :: DependencyOverrides
   }
@@ -343,6 +342,7 @@ pickVersion compilerEnv pkgName preferredVersionRange allVersions =
     | version `IntervalSet.member` preferredVersionRange = 2
     | otherwise = 100
 
+  -- TODO: Instead of loading from ghc-pkg, use https://github.com/commercialhaskell/stackage-content/blob/master/stack/global-hints.yaml
   installedVersion = Map.lookup pkgName (CompilerEnv.ghcPkgList compilerEnv)
 
 {----- VersionSet -----}

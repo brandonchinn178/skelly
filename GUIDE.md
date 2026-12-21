@@ -1,6 +1,10 @@
 # User Guide
 
-TODO: Turn this doc into a website
+> [!WARNING]
+> Skelly is still in development. This doc is currently aspirational; some parts may not be implemented yet.
+
+> [!NOTE]
+> TODO: Turn this doc into a website
 
 Skelly is an opinionated build system and workflow runner. It aims to make common workflows and patterns easy.
 
@@ -9,16 +13,18 @@ Skelly is an opinionated build system and workflow runner. It aims to make commo
 The most common thing you'll use Skelly for is building your code and running tests.
 
 ```bash
+# Build everything
 skelly build
 
-# Build libraries and tests
+# Build only libraries
 skelly build --libs --tests
 ```
 
 ```bash
 skelly test
 
-# Run a test file matching the given pattern
+# Run test file(s) matching the given pattern.
+# Will only compile that test file and its dependencies.
 skelly test src/Foo/Bar.spec.hs
 ```
 
@@ -27,14 +33,16 @@ Skelly, by default, expects packages to be laid out in the following manner:
 ```
 .
 ├── skelly.lock
-├── hspackage.toml
+├── hspackage.kdl
 ├── src/
 │   ├── Main.hs
-│   └── MyLibrary/
-│       ├── _.hs
-│       ├── _.spec.hs
-│       ├── Cache.hs
-│       └── Cache.spec.hs
+│   ├── MyLibrary/
+│   │   ├── _.hs
+│   │   ├── _.spec.hs
+│   │   ├── Foo.hs
+│   │   └── Foo.spec.hs
+│   └── bin/
+│       └── other-command.hs
 └── tests/
     ├── MyIntegrationTest.hs
     └── MyIntegrationTest2/
@@ -47,86 +55,154 @@ The `_.hs` files make it easy to keep relevant modules together. Specifically, `
 
 ## Package configuration
 
-`hspackage.toml` is the configuration for the package.
+`hspackage.kdl` is the configuration for the package.
 
-```toml
-[skelly.package]
-name = "my-package"
-version = "0.0.0"
+```kdl
+name "my-package"
+version "0.0.0"
 
-# Unnamed [[skelly.lib]] section has same name as package
-[[skelly.lib]]
-[skelly.lib.dependencies]
-bar = "*"
+toolchain {
+    ghc ">= 9.12 && < 9.14"
+}
 
-[[skelly.lib]]
-name = "another-lib"
-[skelly.lib.dependencies]
-bar = "*"
+// Dependencies shared by all libraries + binaries
+dependencies {
+    base ">= 4 && < 5"
+    bar "^1.2.3" // >= 1.2.3 && < 1.3
+    baz "*"
+}
 
-# Unnamed [[skelly.bin]] section has same name as package
-[[skelly.bin]]
-[skelly.bin.dependencies]
-baz = "*"
-
-[[skelly.bin]]
-name = "my-exe"
-[skelly.bin.dependencies]
-baz = "*"
+bin {
+    // Binary-only dependencies
+    dependencies {
+        optparse-applicative "*"
+    }
+}
 ```
 
-`hsproject.toml` is the configuration for the local project. The package configuration only contains configuration relevant for the package as a distributable unit, while the project configuration contains configuration relevant for the development workflow.
+### Toolchain configuration
 
-```toml
-# Register custom scripts to run with 'skelly my-script'.
-[skelly.scripts]
-my-script = "..."
+GHC version may be specified under `toolchain`. TODO
 
-# Extra dependencies to install for development,
-# categorized however makes sense for you
-[[skelly.dev-dependencies.group.lint]]
-hlint = "*"
-stan = "*"
+### Library configuration
+
+All library files should be found in `src` by default, which may be overridden with `src-dir "lib/"`.
+
+By default, all modules are exposed. Modules may be hidden with:
+
+```kdl
+hidden-modules {
+    MyLibrary.Hidden.Foo
+    MyLibrary.Hidden.Bar
+}
 ```
 
-All of the sections in `hspackage.toml` and `hsproject.toml` are prefixed with `skelly` so that other tools can be configured from these files as well.
+Alternatively, modules may be explicitly exposed with `exposed-modules`.
+
+### Binary configuration
+
+Binaries are specified with a `bin` section, labelled with the executable name. At most one `bin` section may omit the executable name, which will use the name of the package as the executable name. By default, the executable source is found at `src/bin/executable-name.hs` or `src/Main.hs` for the default binary. This may be overridden with `main-module "exe/my-executable.hs"`.
+
+### Sublibrary configuration
+
+Sublibraries may be specified in `lib` sections.
+
+```kdl
+lib "my-sub-library" {
+    dependencies {
+        base // Omitted version ranges inherit from main library
+    }
+}
+```
+
+By default, sublibraries' source files live at `src/my-sub-library/`, which may be overridden with `src-dir`.
+
+## Project configuration
+
+`hsproject.kdl` is the configuration for the whole project. `hspackage.kdl` only contains configuration relevant for the package as a distributable unit, while the project configuration contains configuration relevant for the development workflow.
+
+```kdl
+skelly {
+    build {
+        // Explicitly specify cabal flags
+        flags {
+            unix "os-string"
+        }
+
+        // Override dependency bounds
+        dependencyOverrides {
+            bar {
+                base "*"
+            }
+        }
+    }
+
+    // Register custom scripts to run with 'skelly my-script'.
+    script "my-script" {
+        command python3 arg1 "arg2 with spaces"
+    }
+
+    // Extra dependencies to install for development.
+    // Name is arbitrary
+    devDependencies "lint" {
+        hlint = "*"
+        stan = "*"
+    }
+}
+```
+
+Skelly-specific configuration in `hsproject.kdl` is grouped under `skelly` so that other tools can be configured from `hsproject.kdl` as well.
 
 ## Tests
 
 ### Unit tests
 
-Unit tests are specified in a `.spec.hs` file colocated with the module being tested. All definitions in the module, even non-exported ones, are available in the test file without importing.
+Unit tests are specified in a `.spec.hs` file colocated with the module being tested. All exported definitions in the module are available in the test file without importing.
 
-Unit tests use the `skeletest` framework, and automatically includes the following imports, which puts all test definition identifiers (like `Spec`, `describe`, or `assert`) into scope.
+Unit tests use the [`skeletest`](https://hackage.haskell.org/package/skeletest) framework, and automatically includes the following imports, which puts all test definition identifiers (like `Spec`, `describe`, or `assert`) into scope.
 
 ```hs
-import Skelly.Test
-import Skelly.Test.Predicate qualified as P
-import Skelly.Test.Prop.Gen qualified as Gen
-import Skelly.Test.Prop.Range qualified as Range
+import Skeletest
+import Skeletest.Predicate qualified as P
+import Skeletest.Prop.Gen qualified as Gen
+import Skeletest.Prop.Range qualified as Range
 ```
 
 Unit tests look something like this:
 
 ```hs
--- MyLibrary/Cache.spec.hs
+-- src/MyLibrary/Foo.spec.hs
 
 spec :: Spec
 spec = do
-  describe "cacheFunc" $ do
+  describe "fooFunc" $ do
     it "returns True when input is 1" $ do
-      assert (P.== True) $ cacheFunc 1
+      fooFunc 1 `shouldBe` True
 
     prop "returns False when input is > 10" $ do
-      x <- gen $ Gen.int $ Range.between (11, 1000)
-      assert (P.== False) $ cacheFunc x
+      x <- forAll $ Gen.int $ Range.between (11, 1000)
+      fooFunc x `shouldBe` False
 
   describe "complexFunc" $ do
     it "thing" $ do
-      assert (P.not . P.any (P.== 10)) $ complexFunc 1 True
+      complexFunc 1 True `shouldNotSatisfy` P.any (P.== 10)
 
     it "matches a snapshot" $ do
-      assert P.matchesSnapshot $ complexFunc 10 False
+      complexFunc 10 False `shouldSatisfy` P.matchesSnapshot
+```
+
+Skeletest arguments may be specified directly on the command line:
+
+```bash
+# Run all tests with "foo" in the name OR with the "bar" marker
+skelly test '[foo]' @bar
+skelly test '[foo] or @bar'
+
+# Run all tests with "foo" in the name AND with the "bar" marker
+skelly test '[foo] and @bar'
+
+# Run all tests in the given test files
+skelly test src/Foo/Bar.spec.hs 'src/Foo/Baz/**/*'
 ```
 
 ### Integration tests
@@ -137,22 +213,60 @@ TODO
 
 ### Dependency specification
 
-TODO: `skelly add`, `skelly remove`
+Dependencies are specified in `hspackage.kdl`. Dependencies are specified as a list of package names and version ranges.
 
+```kdl
+foo "*" // Any version
 
-TODO: shorthand
-```toml
-[dependencies]
-foo = "*"
+foo "1.2.3" // Equivalent to "= 1.2.3"
+foo "= 1.2.3"
+foo "> 1.2.3"
+foo ">= 1.2.3"
+foo ">= 1.2.3 && < 1.6"
+foo "(>= 1.2.3 && < 1.6) || > 1.7"
 
-# equivalent to:
-[[lib]]
-[lib.dependencies]
-foo = "*"
-[[bin]]
-[bin.dependencies]
-baz = "*"
+foo "^1.2.3" // Shorthand for "up to next PVP"; i.e. ">= 1.2.3 && < 1.3"
 ```
+
+Dependencies may also specify if they're test-only.
+
+```kdl
+foo "*" { test-only }
+```
+
+The top-level `dependencies` is shared by the main library (not sublibraries) and binaries. Binaries may specify additional dependencies that override shared dependencies (if conflict). Sublibraries may omit version ranges, which inherit from the main library, but will not automatically inherit dependencies not named.
+
+```kdl
+dependencies {
+    foo "1"
+}
+
+// Depends on foo-1 and bar-1
+bin "my-exe1" {
+    dependencies {
+        bar "1"
+    }
+}
+
+// Depends on foo-2
+bin "my-exe2" {
+    dependencies {
+        foo "2"
+    }
+}
+
+// Depends on foo-1 (version ranges inherited from main library)
+lib "my-other-lib1" {
+    foo
+}
+
+// Depends on bar-1, NOT foo
+lib "my-other-lib2" {
+    bar "1"
+}
+```
+
+Instead of manually editing `hspackage.kdl`, you can also add/remove dependencies on the command line with `skelly add` and `skelly remove`.
 
 ### `skelly.lock`
 
@@ -160,15 +274,50 @@ Skelly uses a lock file named `skelly.lock` that pins the versions to use when b
 
 `skelly build` will automatically create this file if it doesn't already exist. Adding and removing dependencies with `skelly add` or `skelly remove` will update the lock file.
 
-If you've manually edited your dependencies, you can run `skelly lock`, which will make the minimum modifications needed to update the lock file. To update the lock file with the latest version of dependencies allowed by your bounds, you can run `skelly lock --upgrade`.
+If you've manually edited your dependencies, you can run `skelly lock`, which will make the minimum modifications needed to update the lock file. To upgrade a specific dependency in the lock file, you can run `skelly lock --upgrade 'foo < 2'`, or `--upgrade=*` to upgrade all dependencies to their latest version.
 
-### Testing version bounds
+`skelly.lock` is a general lock file with versions resolved for:
+* All platforms
+* All GHC versions specified in `toolchains`
 
-If you're building a library, you'll still get a `skelly.lock` file, to ensure reproducible builds in development (and you'll want to commit this file also). But you'll also want to test that your library works for _all_ the bounds you've specified in your dependencies.
+### Testing version ranges
 
-Skelly commands also take in a `--unlock` flag, which will TODO
+If you're building a library, you'll still get a `skelly.lock` file, to ensure reproducible builds in development (and you'll want to commit this file also). But you'll also want to test that your library works for _all_ the versions allowed by your constraints.
 
-## Workflow
+Skelly commands also take in a `--unlock` flag, which will ignore `skelly.lock` and recompute dependencies from scratch, to ensure testing against the latest versions on Hackage. This flag can be paired with `--dependency-resolution`, which specifies the strategy for resolving dependency versions:
 
-TODO: `skelly fmt`
-TODO: `skelly my-script`
+* `--dependency-resolution=newest` (default) - Choose the newest version of all dependencies that satisfy version ranges
+* `--dependency-resolution=oldest` - Choose the oldest version of all dependencies that satisfy version ranges
+* `--dependency-resolution=random` - Choose an arbitrary version for each dependency that still satisfies version ranges
+
+## Development experience
+
+### Formatting
+
+`skelly fmt` uses [Tilia](https://github.com/mrkkrp/tilia) to format your code. Tilia options may be specified in `hsproject.kdl`:
+
+```kdl
+tilia {
+    column-limit 100
+    leading-commas #true
+}
+```
+
+By default, it will modify files in-place. You may use `skelly fmt --check` to only check formatting without modifying files.
+
+Tilia is the recommended formatter to use with Skelly, but you may configure a different formatter in `hsproject.kdl`:
+
+```kdl
+skelly {
+    formatter {
+        command my-formatter arg --some-flag {
+            check-args --check
+            fix-args --fix
+        }
+    }
+}
+```
+
+### Custom scripts
+
+As mentioned in [Project configuration](#project-configuration), you may specify custom scripts in `hsproject.kdl` that may be run like `skelly my-script`.

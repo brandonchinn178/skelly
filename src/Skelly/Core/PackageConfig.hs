@@ -34,7 +34,7 @@ import Skelly.Core.Utils.Config (findConfig)
 import Skelly.Core.Utils.KDL qualified as KDL
 import UnliftIO.Exception (throwIO)
 
--- | The `hspackage.toml` file.
+-- | The `hspackage.kdl` file.
 data PackageConfig = PackageConfig
   { packageName :: PackageName
   , packageVersion :: Version

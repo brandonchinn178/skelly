@@ -154,7 +154,7 @@ run service@Service{..} Options{..} = do
   bins <- resolveTargets' pkg.packageBinaries binTargets
 
   -- load build environment
-  let ghcVersion = makeVersion [9, 12, 4] -- TODO: decide version from hspackage.toml
+  let ghcVersion = makeVersion [9, 12, 4] -- TODO: decide version from hspackage.kdl
   env <- loadCompilerEnv ghcVersion
   let distDir = packageDistDir projectDir (CompilerEnv.ghcVersion env)
 
@@ -231,7 +231,7 @@ run service@Service{..} Options{..} = do
       , ["-o", distDir </> "bin" </> Text.unpack binName]
       ]
  where
-  -- TODO: get actual directory where the hsproject.toml file is
+  -- TODO: get actual directory where the hsproject.kdl file is
   projectDir = unsafePerformIO getCurrentDirectory
   -- TODO: sort modules
   _ = sortModules

@@ -5,7 +5,6 @@
 module Skelly.Core.Utils.HTTP (
   -- * Service
   Service (..),
-  initService,
 
   -- * Methods
   withResponse,

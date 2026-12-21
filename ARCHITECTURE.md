@@ -6,17 +6,22 @@ This document provides an overview of how the code is organized.
 
 `Main.hs` is the entrypoint and parses CLI options for all of the Skelly commands we support. At a high level, `Main.hs` only imports from `Skelly.CLI.*`.
 
-`Skelly.CLI.Command` defines the base `Command` type that contains all the information to render, parse, and execute a Skelly command. Then each `Skelly.CLI.CommandFoo` module exports a `commandFoo` value, which has type `Command`.
+## Commands
+
+`Skelly.CLI.Command` defines the base `CommandSpec` type that contains all the information to render, parse, and execute a Skelly command. Then each `Skelly.CLI.CommandFoo` module exports a `commandFoo` value, which has type `CommandSpec`.
+
+`CommandSpec` takes a type-level list representing the options parsed by the parent command. For most commands, this is simply `'[BaseOptions]`. For nested commands like `skelly foo bar`, `commandBar` would specify `'[FooOptions, BaseOptions]`. The service initialized by a command may use any options provided in this list.
 
 ## Services pattern
 
-A lot of modules follow the Services pattern, which consists of the following:
+Most modules should follow the Services pattern, which consists of the following:
 
 * A `Service` data type
-* An `initService` function
+* An `IsService Service` instance
 * Functions that take a `Service` and other args, and returns an `IO` action
+  * Typically a single function `run :: Service -> Options -> IO _`
 
-`Service`, `initService`, and optionally the other functions are intended to be imported qualified:
+The module is intended to be imported qualified:
 
 ```hs
 import Skelly.Core.Foo qualified as Foo
@@ -28,16 +33,27 @@ data Service = Service
   , fooService :: Foo.Service
   }
 
-initService :: LogLevel -> Service
-initService logLevel = Service{..}
+instance
+  ( IsService opts Logging.Service
+  , IsService opts Foo.Service
+  ) =>
+  IsService opts Service
   where
-    loggingService = Logging.initService logLevel
-    fooService = Foo.initService loggingService
+  initService = do
+    loggingService <- loadService
+    fooService <- loadService
+    pure Service{..}
 
-doThing :: Service -> IO ()
-doThing Service{..} = do
+data Options = Options
+  { opt1 :: Int
+  , opt2 :: Int
+  }
+
+run :: Service -> Options -> IO ()
+run Service{..} opts = do
   loggingService.debug "Hello world"
   Foo.run fooService
+  otherFunc opts.opt1 opts.opt2
 ```
 
-This pattern is helpful for unit testing, where `doThing` can mock out all functionality defined in `Service`.
+This pattern is helpful for unit testing, where `run` can mock out all functionality defined in `Service`.

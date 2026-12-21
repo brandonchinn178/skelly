@@ -41,7 +41,7 @@ commandAdd :: CommandSpec '[BaseOptions]
 commandAdd =
   CommandSpec
     { cmdName = "add"
-    , cmdDesc = "Add dependencies to hspackage.toml"
+    , cmdDesc = "Add dependencies to hspackage.kdl"
     , cmdImpl = run
     , cmdOptions =
         pure Options
@@ -101,7 +101,7 @@ data Options = Options
 
 run :: Service -> Options -> IO ()
 run Service{..} Options{..} = do
-  let ghcVersion = makeVersion [9, 12, 4] -- TODO: get from hspackage.toml
+  let ghcVersion = makeVersion [9, 12, 4] -- TODO: get from hspackage.kdl
   env <- loadCompilerEnv ghcVersion
   deps <- mapM (resolveRange env) dependencies
   modifyRawConfig $ \doc -> foldl' addDependency doc deps
