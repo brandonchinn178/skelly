@@ -3,9 +3,9 @@
 {-# LANGUAGE RecordWildCards #-}
 {-# LANGUAGE NoFieldSelectors #-}
 
-module Skelly.Core.WorkspaceConfig (
+module Skelly.Core.ProjectConfig (
   -- * Types
-  WorkspaceConfig (..),
+  ProjectConfig (..),
   PackageFlags,
   DependencyOverrides,
 
@@ -27,8 +27,8 @@ import UnliftIO.Exception (throwIO)
 
 -- TODO: add a Service that loads + caches the workspace config?
 
--- | The `skelly.kdl` file.
-data WorkspaceConfig = WorkspaceConfig
+-- | The `skelly` section in `hsproject.kdl`.
+data ProjectConfig = ProjectConfig
   { packageFlags :: PackageFlags
   , dependencyOverrides :: DependencyOverrides
   }
@@ -36,23 +36,26 @@ data WorkspaceConfig = WorkspaceConfig
 type PackageFlags = Map PackageName [(Text, Bool)]
 type DependencyOverrides = Map PackageName (Map PackageName VersionRange)
 
-load :: Logging.Service -> IO WorkspaceConfig
-load loggingService = findConfig loggingService "skelly.kdl" >>= loadFromFile
+load :: Logging.Service -> IO ProjectConfig
+load loggingService = findConfig loggingService "hsproject.kdl" >>= loadFromFile
 
-loadFromFile :: FilePath -> IO WorkspaceConfig
+loadFromFile :: FilePath -> IO ProjectConfig
 loadFromFile configPath =
   KDL.decodeFileWith decoder configPath
     >>= either (throwIO . InvalidConfig configPath . KDL.renderDecodeError) pure
 
-decoder :: KDL.DocumentDecoder WorkspaceConfig
-decoder = KDL.document $ do
-  packageFlags <-
-    KDL.nodeWith "flags" . KDL.children $
-      KDL.remainingUniqueNodesWith decodeFlag
-  dependencyOverrides <-
-    KDL.nodeWith "dependencyOverrides" . KDL.children $
-      KDL.remainingUniqueNodesWith decodeDependencyOverride
-  pure WorkspaceConfig{..}
+decoder :: KDL.DocumentDecoder ProjectConfig
+decoder = KDL.document . KDL.nodeWith "skelly" . KDL.children $ do
+  (packageFlags, dependencyOverrides) <-
+    KDL.nodeWith "build" . KDL.children $ do
+      packageFlags <-
+        KDL.nodeWith "flags" . KDL.children $
+          KDL.remainingUniqueNodesWith decodeFlag
+      dependencyOverrides <-
+        KDL.nodeWith "dependency-overrides" . KDL.children $
+          KDL.remainingUniqueNodesWith decodeDependencyOverride
+      pure (packageFlags, dependencyOverrides)
+  pure ProjectConfig{..}
 
 decodeFlag :: KDL.NodeDecoder [(Text, Bool)]
 decodeFlag = KDL.many . KDL.argWith $ parseFlag <$> KDL.text

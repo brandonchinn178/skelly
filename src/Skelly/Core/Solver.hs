@@ -49,6 +49,7 @@ import Skelly.Core.Error (
 import Skelly.Core.Logging qualified as Logging
 import Skelly.Core.PackageIndex qualified as PackageIndex
 import Skelly.Core.PackageIndex.Interface (PackageVersionInfo (preferredVersionRange))
+import Skelly.Core.ProjectConfig (DependencyOverrides, PackageFlags)
 import Skelly.Core.Service (IsService (..), loadService)
 import Skelly.Core.Types.PackageId (
   PackageId (..),
@@ -62,7 +63,6 @@ import Skelly.Core.Types.Version (
   renderVersionRange,
  )
 import Skelly.Core.Utils.Cabal (FlagAssignment)
-import Skelly.Core.WorkspaceConfig (DependencyOverrides, PackageFlags)
 import UnliftIO.Exception (throwIO)
 
 type PackageDeps = Map PackageName VersionRange

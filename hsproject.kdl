@@ -1,0 +1,16 @@
+skelly {
+    build {
+        flags {
+            directory "os-string"
+            hackage-security "cabal-syntax"
+            unix "os-string"
+        }
+
+        dependency-overrides {
+            template-haskell {
+                // https://gitlab.haskell.org/ghc/ghc/-/work_items/28342
+                ghc-boot-th "*"
+            }
+        }
+    }
+}

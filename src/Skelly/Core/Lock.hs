@@ -36,6 +36,7 @@ import Skelly.Core.Logging qualified as Logging
 import Skelly.Core.PackageConfig (PackageConfig)
 import Skelly.Core.PackageConfig qualified as PackageConfig
 import Skelly.Core.Paths (skellyLockFile)
+import Skelly.Core.ProjectConfig qualified as ProjectConfig
 import Skelly.Core.Service (IsService (..), loadService)
 import Skelly.Core.Solver qualified as Solver
 import Skelly.Core.Types.PackageId (PackageId (..), PackageName)
@@ -43,7 +44,6 @@ import Skelly.Core.Types.Version (
   VersionRange (VersionRangeAnd),
   makeVersion,
  )
-import Skelly.Core.WorkspaceConfig qualified as WorkspaceConfig
 import System.FilePath ((</>))
 import System.IO.Unsafe (unsafePerformIO)
 import UnliftIO.Directory (doesFileExist, getCurrentDirectory)
@@ -76,7 +76,7 @@ data Options = Options
 
 run :: Service -> Options -> IO ()
 run service@Service{..} _ = do
-  workspaceConfig <- WorkspaceConfig.load loggingService
+  projectConfig <- ProjectConfig.load loggingService
 
   config <- PackageConfig.load loggingService
   packages <- fromEither $ Map.fromList <$> mapM toPackageInfo [config] -- TODO: load all configs in workspace
@@ -85,8 +85,8 @@ run service@Service{..} _ = do
   let env =
         Solver.Env
           { compilerEnv
-          , packageFlags = workspaceConfig.packageFlags
-          , dependencyOverrides = workspaceConfig.dependencyOverrides
+          , packageFlags = projectConfig.packageFlags
+          , dependencyOverrides = projectConfig.dependencyOverrides
           }
 
   lockExists <- doesFileExist lockFilePath
