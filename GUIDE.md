@@ -88,7 +88,7 @@ Skelly does not install GHC for you; use `ghcup` to install GHC and put it on PA
 
 ### Library configuration
 
-All library files should be found in `src` by default, which may be overridden with `src-dir "lib/"`.
+All library files should be found in `src` by default, which may be overridden with `src-dirs "lib" "gen"`.
 
 By default, all modules are exposed. Modules may be hidden with:
 
@@ -141,7 +141,7 @@ lib "my-sub-library" {
 }
 ```
 
-By default, sublibraries' source files live at `src/my-sub-library/`, which may be overridden with `src-dir`.
+By default, sublibraries' source files live at `src/my-sub-library/`, which may be overridden with `src-dirs`.
 
 ## Project configuration
 

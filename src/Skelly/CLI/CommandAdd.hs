@@ -18,7 +18,7 @@ import KDL qualified
 import Options.Applicative qualified as Opt
 import Skelly.CLI.Command
 import Skelly.CLI.CommandBase
-import Skelly.Core.CompilerEnv (CompilerEnv, loadCompilerEnv)
+import Skelly.Core.CompilerEnv qualified as CompilerEnv
 import Skelly.Core.Error (SkellyError (..))
 import Skelly.Core.Logging qualified as Logging
 import Skelly.Core.PackageConfig qualified as PackageConfig
@@ -30,7 +30,6 @@ import Skelly.Core.Types.Version (
   Version,
   VersionOp (..),
   VersionRange (..),
-  makeVersion,
   parseVersionRange,
   renderVersionRange,
  )
@@ -73,14 +72,15 @@ instance
   initService = do
     loggingService <- loadService
     packageIndexService <- loadService
+    CompilerEnv.Service compilerEnv <- loadService
     pure
       Service
         { loggingService
         , modifyRawConfig = PackageConfig.modify loggingService
-        , getPreferredVersion = \env pkgName ->
+        , getPreferredVersion = \pkgName ->
             PackageIndex.withCursor packageIndexService $ \cursor -> do
               PackageIndex.PackageVersionInfo{..} <- PackageIndex.getPackageVersionInfo cursor pkgName
-              case Solver.pickVersion env pkgName (Solver.toVersionSet preferredVersionRange) availableVersions of
+              case Solver.pickVersion compilerEnv pkgName (Solver.toVersionSet preferredVersionRange) availableVersions of
                 Just v -> pure v
                 Nothing -> throwIO $ NoValidVersions pkgName (Set.toList availableVersions) preferredVersionRange
         }
@@ -90,7 +90,7 @@ instance
 data Service = Service
   { loggingService :: Logging.Service
   , modifyRawConfig :: (KDL.Document -> KDL.Document) -> IO ()
-  , getPreferredVersion :: CompilerEnv -> PackageName -> IO Version
+  , getPreferredVersion :: PackageName -> IO Version
   }
 
 -- TODO: specify which lib/bin/test to add dep to
@@ -100,21 +100,21 @@ data Options = Options
   deriving (Show)
 
 run :: Service -> Options -> IO ()
-run Service{..} Options{..} = do
-  let ghcVersion = makeVersion [9, 12, 4] -- TODO: get from hspackage.kdl
-  env <- loadCompilerEnv ghcVersion
-  deps <- mapM (resolveRange env) dependencies
-  modifyRawConfig $ \doc -> foldl' addDependency doc deps
+run service opts = do
+  deps <- mapM resolveRange opts.dependencies
+  service.modifyRawConfig $ \doc -> foldl' addDependency doc deps
  where
+  Service{loggingService} = service
+
   -- If a range isn't specified, default to "^X.Y.Z", where "X.Y.Z" is the
   -- most recent version on Hackage currently.
-  resolveRange env (dep, mRange) = do
+  resolveRange (dep, mRange) = do
     range <-
       case mRange of
         Just range -> pure range
         -- TODO: ensure version is compatible with other bounds
         -- TODO: if package already in deps, update the version
-        Nothing -> VersionWithOp VERSION_PVP_MAJOR <$> getPreferredVersion env dep
+        Nothing -> VersionWithOp VERSION_PVP_MAJOR <$> service.getPreferredVersion dep
     loggingService.debug $
       "Adding dependency: " <> dep <> " => " <> renderVersionRange range
     pure (dep, range)

@@ -6,8 +6,8 @@
 module Skelly.Core.Types.PackageId (
   PackageName,
   PackageId (..),
-  renderPackageId,
-  parsePackageId,
+  parse,
+  toText,
 ) where
 
 import Data.Text (Text)
@@ -22,16 +22,16 @@ data PackageId = PackageId
   }
   deriving (Show, Eq, Ord)
 
-renderPackageId :: PackageId -> Text
-renderPackageId PackageId{..} =
-  Text.intercalate "-" $
-    [ name
-    , renderVersion version
-    ]
-
-parsePackageId :: Text -> Maybe PackageId
-parsePackageId s = do
+parse :: Text -> Maybe PackageId
+parse s = do
   let (pre, versionStr) = Text.breakOnEnd "-" s
   let name = Text.dropEnd 1 pre
   version <- parseVersion versionStr
   pure PackageId{..}
+
+toText :: PackageId -> Text
+toText PackageId{..} =
+  Text.intercalate "-" $
+    [ name
+    , renderVersion version
+    ]

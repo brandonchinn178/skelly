@@ -36,14 +36,15 @@ import Skelly.Core.Paths (skellyCacheDir)
 import Skelly.Core.Types.PackageId (
   PackageId (..),
   PackageName,
-  renderPackageId,
  )
+import Skelly.Core.Types.PackageId qualified as PackageId
 import Skelly.Core.Types.Version (
   Version,
   VersionRange (..),
  )
 import Skelly.Core.Utils.Cabal qualified as Cabal
 import Skelly.Core.Utils.Hackage qualified as Hackage
+import Skelly.Core.Utils.Lock qualified as Lock
 import System.FilePath ((</>))
 import UnliftIO.Directory (doesFileExist)
 import UnliftIO.Exception (throwIO)
@@ -65,7 +66,7 @@ defaultHackageOptions =
 initServiceHackage :: Hackage.Service -> HackageOptions -> Service
 initServiceHackage service HackageOptions{..} =
   Service
-    { withPackageIndex = \f -> Hackage.withRepo service hackageRepoOpts (f . initPackageIndex)
+    { withPackageIndex = \f -> Hackage.withRepo service hackageRepoOpts (initPackageIndex >=> f)
     }
  where
   hackageRepoOpts =
@@ -76,17 +77,19 @@ initServiceHackage service HackageOptions{..} =
       , hackageCacheRoot = skellyCacheDir </> "package-index"
       }
 
-initPackageIndex :: Hackage.Repository -> PackageIndex
-initPackageIndex repo =
-  PackageIndex
-    { withIndexCursor = \f -> Hackage.withIndex repo (initPackageIndexCursor repo >=> f)
-    , updateMetadata = Hackage.updateMetadata repo
-    , downloadPackage = downloadPackage
-    }
+initPackageIndex :: Hackage.Repository -> IO PackageIndex
+initPackageIndex repo = do
+  lock <- Lock.new
+  pure
+    PackageIndex
+      { withIndexCursor = \f -> Hackage.withIndex repo (initPackageIndexCursor repo >=> f)
+      , updateMetadata = Hackage.updateMetadata repo
+      , downloadPackage = downloadPackage lock
+      }
  where
-  downloadPackage pkgId dest = do
-    let destTarGz = dest </> Text.unpack (renderPackageId pkgId <> ".tar.gz")
-    Hackage.downloadPackageTarGz repo pkgId destTarGz
+  downloadPackage lock pkgId dest = do
+    let destTarGz = dest </> Text.unpack (PackageId.toText pkgId <> ".tar.gz")
+    Lock.with lock $ Hackage.downloadPackageTarGz repo pkgId destTarGz
     Tar.unpack dest . Tar.read . GZip.decompress =<< ByteStringL.readFile destTarGz
 
 initPackageIndexCursor ::
@@ -95,11 +98,12 @@ initPackageIndexCursor ::
   IO PackageIndexCursor
 initPackageIndexCursor repo callbacks = do
   ptrs <- syncAndLoadIndexPtrs repo callbacks
+  lock <- Lock.new
   pure
     PackageIndexCursor
       { lookupPackageVersionInfo = \name -> do
           let mAvailableVersions = Map.keysSet <$> Map.lookup name (packagePtrs ptrs)
-          mPreferredVersionRange <- getPreferredVersionRange callbacks ptrs name
+          mPreferredVersionRange <- Lock.with lock $ getPreferredVersionRange callbacks ptrs name
           case (mPreferredVersionRange, mAvailableVersions) of
             (Nothing, Nothing) -> pure Nothing
             _ ->
@@ -113,8 +117,8 @@ initPackageIndexCursor repo callbacks = do
             Nothing -> pure Nothing
             Just ptr -> fmap Just $ do
               let Hackage.IndexCallbacks{indexLookupFileEntry} = callbacks
-              Hackage.IndexEntry{indexEntryContent} <-
-                indexLookupFileEntry ptr (Hackage.IndexPkgCabal $ Cabal.toPackageIdentifier packageId)
+              let file = Hackage.IndexPkgCabal $ Cabal.toPackageIdentifier packageId
+              Hackage.IndexEntry{indexEntryContent} <- Lock.with lock $ indexLookupFileEntry ptr file
               either throwIO pure $ Cabal.parseCabalFile flags packageId (ByteStringL.toStrict indexEntryContent)
       }
 

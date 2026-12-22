@@ -7,24 +7,27 @@
 
 module Skelly.Core.CompilerEnv (
   CompilerEnv (..),
-  loadCompilerEnv,
+  load,
+
+  -- * Service
+  Service (..),
 ) where
 
 import Control.Monad (unless)
+import Control.Monad.IO.Class (liftIO)
 import Data.Map (Map)
 import Data.Map qualified as Map
 import Data.Set (Set)
 import Data.Set qualified as Set
 import Data.Text qualified as Text
 import Skelly.Core.Error (SkellyError (..))
-import Skelly.Core.Types.PackageId (
-  PackageId (..),
-  PackageName,
-  parsePackageId,
- )
+import Skelly.Core.Service (IsService (..))
+import Skelly.Core.Types.PackageId (PackageName)
+import Skelly.Core.Types.PackageId qualified as PackageId
 import Skelly.Core.Types.Version (Version, makeVersion, parseVersion, renderVersion)
 import System.Directory (canonicalizePath, doesFileExist, findExecutables)
 import System.FilePath (takeDirectory, (</>))
+import System.IO.Unsafe (unsafeInterleaveIO)
 import System.Process (readProcess)
 import UnliftIO.Exception (throwIO, tryAny)
 
@@ -37,8 +40,8 @@ data CompilerEnv = CompilerEnv
   }
 
 -- | Load the environment for the given version of GHC.
-loadCompilerEnv :: Version -> IO CompilerEnv
-loadCompilerEnv ghcVersion = do
+load :: Version -> IO CompilerEnv
+load ghcVersion = do
   ghcPath <- findGhc
   ghcPkgPath <- findGhcPkg ghcPath
   ghcPkgList <- loadGhcPkgList ghcPkgPath
@@ -80,7 +83,7 @@ loadCompilerEnv ghcVersion = do
     pkgs <- map Text.strip . drop 1 <$> readLines ghcPkg ["list"]
     pure . Map.fromList $
       [ (pkgId.name, pkgId.version)
-      | Just pkgId <- map parsePackageId pkgs
+      | Just pkgId <- map PackageId.parse pkgs
       ]
 
   -- Packages shipped with ghc-pkg but aren't on Hackage
@@ -102,3 +105,15 @@ loadCompilerEnv ghcVersion = do
       if cond
         then pure $ Just x
         else findM f xs
+
+{----- Service -----}
+
+newtype Service = Service CompilerEnv
+
+instance IsService opts Service where
+  initService = do
+    env <- liftIO . unsafeInterleaveIO $ load ghcVersion
+    pure (Service env)
+   where
+    -- TODO: get from environment, validate against toolchain range in hspackage.kdl
+    ghcVersion = makeVersion [9, 12, 4]

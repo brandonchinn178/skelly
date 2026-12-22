@@ -1,6 +1,8 @@
 {-# LANGUAGE LambdaCase #-}
 {-# LANGUAGE OverloadedRecordDot #-}
+{-# LANGUAGE OverloadedStrings #-}
 {-# LANGUAGE RecordWildCards #-}
+{-# LANGUAGE NoFieldSelectors #-}
 
 module Skelly.Core.Utils.Cabal (
   parsePreferredVersions,
@@ -33,6 +35,7 @@ import Data.Text qualified as Text
 import Data.Version qualified as Version
 import Distribution.Client.IndexUtils qualified as Cabal
 import Distribution.Compiler qualified as Cabal
+import Distribution.ModuleName qualified as Cabal
 import Distribution.PackageDescription qualified as Cabal
 import Distribution.PackageDescription.Configuration qualified as Cabal
 import Distribution.PackageDescription.Parsec qualified as Cabal
@@ -44,13 +47,15 @@ import Distribution.Types.Version qualified as Cabal
 import Distribution.Types.VersionRange qualified as Cabal
 import Distribution.Utils.Path qualified as Cabal
 import Skelly.Core.Error (SkellyError (..))
-import Skelly.Core.Types.PackageId (PackageId (..), renderPackageId)
+import Skelly.Core.Types.PackageId (PackageId (..))
+import Skelly.Core.Types.PackageId qualified as PackageId
 import Skelly.Core.Types.Version (
   Version,
   VersionOp (..),
   VersionRange (..),
   makeVersion,
  )
+import Skelly.Core.Utils.ModuleName (ModuleName (..))
 
 -- | Get the preferred versions for the given package
 -- in the given 'preferred-versions' file.
@@ -67,9 +72,11 @@ parsePreferredVersions package =
     _ -> Nothing
 
 data PackageInfo = PackageInfo
-  { packageSrcDirs :: [FilePath]
-  , packageDependencies :: Map Text VersionRange
-  , packageDefaultExtensions :: [Text]
+  { srcDirs :: [FilePath]
+  , includeDirs :: [FilePath]
+  , modules :: [ModuleName]
+  , dependencies :: Map Text VersionRange
+  , defaultExtensions :: [Text]
   }
   deriving (Show)
 
@@ -96,20 +103,22 @@ parseCabalFile flags packageId input = do
 
   pure
     PackageInfo
-      { packageSrcDirs = map Cabal.getSymbolicPath . Cabal.hsSourceDirs . Cabal.libBuildInfo $ lib
-      , packageDependencies =
+      { srcDirs = map Cabal.getSymbolicPath lib.libBuildInfo.hsSourceDirs
+      , includeDirs = map Cabal.getSymbolicPath lib.libBuildInfo.includeDirs
+      , modules = map fromCabalModuleName lib.exposedModules
+      , dependencies =
           Map.fromList
             [ (fromPackageName name, fromCabalVersionRange range)
-            | Cabal.Dependency name range _ <- (Cabal.targetBuildDepends . Cabal.libBuildInfo) lib
+            | Cabal.Dependency name range _ <- lib.libBuildInfo.targetBuildDepends
             ]
-      , packageDefaultExtensions =
+      , defaultExtensions =
           concat
-            [ map (Text.pack . Cabal.prettyShow) . Cabal.defaultExtensions . Cabal.libBuildInfo $ lib
-            , map (Text.pack . Cabal.prettyShow) . maybeToList . Cabal.defaultLanguage . Cabal.libBuildInfo $ lib
+            [ map (Text.pack . Cabal.prettyShow) lib.libBuildInfo.defaultExtensions
+            , map (Text.pack . Cabal.prettyShow) $ maybeToList lib.libBuildInfo.defaultLanguage
             ]
       }
  where
-  renderPError = Text.pack . Cabal.showPError (Text.unpack $ renderPackageId packageId)
+  renderPError = Text.pack . Cabal.showPError (Text.unpack $ PackageId.toText packageId)
 
   resolveConditions =
     Cabal.finalizePD
@@ -170,3 +179,6 @@ toPackageIdentifier package =
     { Cabal.pkgName = toPackageName package.name
     , Cabal.pkgVersion = toCabalVersion package.version
     }
+
+fromCabalModuleName :: Cabal.ModuleName -> ModuleName
+fromCabalModuleName = UnsafeModuleName . Text.intercalate "." . map Text.pack . Cabal.components

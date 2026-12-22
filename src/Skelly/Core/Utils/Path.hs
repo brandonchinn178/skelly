@@ -3,7 +3,6 @@
 module Skelly.Core.Utils.Path (
   listFiles,
   ListFilesOptions (..),
-  module X,
 ) where
 
 import Skelly.Core.Utils.Default (DefaultOptions (..))

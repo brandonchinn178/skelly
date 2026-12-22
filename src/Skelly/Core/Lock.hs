@@ -6,6 +6,7 @@
 {-# LANGUAGE OverloadedRecordDot #-}
 {-# LANGUAGE RecordWildCards #-}
 {-# LANGUAGE UndecidableInstances #-}
+{-# LANGUAGE NoFieldSelectors #-}
 {-# OPTIONS_GHC -Wno-simplifiable-class-constraints #-}
 
 module Skelly.Core.Lock (
@@ -15,42 +16,39 @@ module Skelly.Core.Lock (
   -- * Methods
   run,
   Options (..),
+  Result (..),
 ) where
 
 import Crypto.Hash qualified as Crypto
 import Data.ByteString qualified as ByteString
 import Data.Map (Map)
 import Data.Map qualified as Map
-import Skelly.Core.CompilerEnv (loadCompilerEnv)
+import Skelly.Core.CompilerEnv (CompilerEnv)
 import Skelly.Core.CompilerEnv qualified as CompilerEnv
 import Skelly.Core.Error (SkellyError (..))
 import Skelly.Core.Lock.LockFile (
   LockFile,
   LockFilePackageInfo,
-  readLockFile,
-  writeLockFile,
  )
 import Skelly.Core.Lock.LockFile qualified as LockFile
 import Skelly.Core.Logging qualified as Logging
 import Skelly.Core.PackageConfig (PackageConfig)
 import Skelly.Core.PackageConfig qualified as PackageConfig
-import Skelly.Core.Paths (skellyLockFile)
+import Skelly.Core.ProjectConfig (ProjectConfig)
 import Skelly.Core.ProjectConfig qualified as ProjectConfig
 import Skelly.Core.Service (IsService (..), loadService)
 import Skelly.Core.Solver qualified as Solver
 import Skelly.Core.Types.PackageId (PackageId (..), PackageName)
-import Skelly.Core.Types.Version (
-  VersionRange (VersionRangeAnd),
-  makeVersion,
- )
-import System.FilePath ((</>))
-import System.IO.Unsafe (unsafePerformIO)
-import UnliftIO.Directory (doesFileExist, getCurrentDirectory)
+import Skelly.Core.Types.Version (VersionRange (VersionRangeAnd))
+import UnliftIO.Directory (doesFileExist)
 import UnliftIO.Exception (fromEither)
 
 data Service = Service
   { loggingService :: Logging.Service
-  , solveDeps :: Solver.Env -> Map PackageName VersionRange -> IO [Solver.SolvedPackage]
+  , projectConfig :: ProjectConfig
+  , packageConfig :: PackageConfig
+  , compilerEnv :: CompilerEnv
+  , solveDeps :: Map PackageName VersionRange -> IO [Solver.SolvedPackage]
   }
 
 instance
@@ -61,8 +59,19 @@ instance
   where
   initService = do
     loggingService <- loadService
+    ProjectConfig.Service projectConfig <- loadService
+    PackageConfig.Service packageConfig <- loadService
+    CompilerEnv.Service compilerEnv <- loadService
+
     solverService <- loadService
-    let solveDeps = Solver.run solverService
+    let solveDeps = Solver.run solverService solverEnv
+        solverEnv =
+          Solver.Env
+            { compilerEnv = compilerEnv
+            , packageFlags = projectConfig.packageFlags
+            , dependencyOverrides = projectConfig.dependencyOverrides
+            }
+
     pure Service{..}
 
 {----- Options -----}
@@ -73,61 +82,54 @@ data Options = Options
 
 {----- Run -----}
 
-run :: Service -> Options -> IO ()
-run service@Service{..} _ = do
-  projectConfig <- ProjectConfig.load loggingService
+run :: Service -> Options -> IO Result
+run service _ = do
+  packages <- fromEither $ Map.fromList <$> mapM toPackageInfo [service.packageConfig] -- TODO: load all configs in workspace
+  let doUpdate = updateLockFile service packages
 
-  config <- PackageConfig.load loggingService
-  packages <- fromEither $ Map.fromList <$> mapM toPackageInfo [config] -- TODO: load all configs in workspace
-  let ghcVersion = makeVersion [9, 12, 4] -- TODO: decide version from hspackage.kdl
-  compilerEnv <- loadCompilerEnv ghcVersion
-  let env =
-        Solver.Env
-          { compilerEnv
-          , packageFlags = projectConfig.packageFlags
-          , dependencyOverrides = projectConfig.dependencyOverrides
-          }
+  path <- LockFile.getPath
+  lockExists <- doesFileExist path
+  if not lockExists
+    then do
+      file <- doUpdate
+      pure LockFileNew{path, file}
+    else do
+      old <- LockFile.read path
+      if old.packages /= packages
+        then do
+          new <- doUpdate
+          pure LockFileOutdated{path, old, new}
+        else do
+          pure LockFileUpToDate{path, file = old}
 
-  lockExists <- doesFileExist lockFilePath
-  status <-
-    if not lockExists
-      then pure $ LockFileOutdated Nothing
-      else do
-        lockFile <- readLockFile lockFilePath
-        if LockFile.packages lockFile /= packages
-          then pure $ LockFileOutdated (Just lockFile)
-          else pure LockFileUpToDate
-
-  case status of
-    LockFileOutdated mLockFile -> do
-      newLock <- updateLockFile service env mLockFile packages
-      writeLockFile lockFilePath newLock
-      putStrLn "Lock file updated."
-    LockFileUpToDate -> do
-      putStrLn "Lock file up-to-date."
- where
-  -- TODO: get actual directory where the hsproject.kdl file is
-  projectDir = unsafePerformIO getCurrentDirectory
-  lockFilePath = projectDir </> skellyLockFile
-
-data LockFileStatus
-  = LockFileOutdated (Maybe LockFile)
+data Result
+  = LockFileOutdated
+      { path :: FilePath
+      , old :: LockFile
+      , new :: LockFile
+      }
+  | LockFileNew
+      { path :: FilePath
+      , file :: LockFile
+      }
   | LockFileUpToDate
+      { path :: FilePath
+      , file :: LockFile
+      }
 
 toPackageInfo :: PackageConfig -> Either SkellyError (PackageName, LockFilePackageInfo)
 toPackageInfo config = do
-  let name = config.packageName
-  let deps = config.allDependencies
+  let name = config.name
+  let deps = config.dependencies
   pure (name, LockFile.LockFilePackageInfo{..})
 
+-- TODO: use lock file as preferential
 updateLockFile ::
   Service ->
-  Solver.Env ->
-  Maybe LockFile ->
   Map PackageName LockFilePackageInfo ->
   IO LockFile
-updateLockFile Service{..} env _ packages = do
-  deps <- solveDeps env $ mergeDeps (Map.elems packages)
+updateLockFile service packages = do
+  deps <- service.solveDeps $ mergeDeps (Map.elems packages)
   let dependencies =
         [ (solvedPkg.id.name, info)
         | solvedPkg <- deps
@@ -141,13 +143,11 @@ updateLockFile Service{..} env _ packages = do
 
   pure
     LockFile.LockFile
-      { ghcVersion = compilerEnv.ghcVersion
+      { ghcVersion = service.compilerEnv.ghcVersion
       , packages
       , dependencies = Map.fromList dependencies
       }
  where
-  Solver.Env{compilerEnv} = env
-
   mergeDeps =
     Map.unionsWith VersionRangeAnd
       . map (\LockFile.LockFilePackageInfo{deps} -> deps)

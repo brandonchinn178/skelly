@@ -86,7 +86,7 @@ instance
       Service
         { loggingService
         , withCursor = PackageIndex.withCursor pkgIndexService
-        , getPackageDeps = \flags cursor -> fmap PackageIndex.packageDependencies . PackageIndex.getPackageInfo flags cursor
+        , getPackageDeps = \flags cursor -> fmap (.dependencies) . PackageIndex.getPackageInfo flags cursor
         , getPackageVersionInfo = PackageIndex.getPackageVersionInfo
         }
 

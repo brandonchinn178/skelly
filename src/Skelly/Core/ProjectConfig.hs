@@ -1,6 +1,7 @@
 {-# LANGUAGE LambdaCase #-}
 {-# LANGUAGE OverloadedStrings #-}
 {-# LANGUAGE RecordWildCards #-}
+{-# LANGUAGE UndecidableInstances #-}
 {-# LANGUAGE NoFieldSelectors #-}
 
 module Skelly.Core.ProjectConfig (
@@ -11,25 +12,33 @@ module Skelly.Core.ProjectConfig (
 
   -- * Methods
   load,
+
+  -- * Service
+  Service (..),
 ) where
 
+import Control.Monad.IO.Class (liftIO)
 import Data.Map.Strict (Map)
 import Data.Text (Text)
 import Data.Text qualified as Text
 import KDL qualified
 import Skelly.Core.Error (SkellyError (..))
 import Skelly.Core.Logging qualified as Logging
+import Skelly.Core.Service (IsService (..), loadService)
 import Skelly.Core.Types.PackageId (PackageName)
 import Skelly.Core.Types.Version (VersionRange)
 import Skelly.Core.Utils.Config (findConfig)
 import Skelly.Core.Utils.KDL qualified as KDL
+import System.FilePath (takeDirectory)
+import System.IO.Unsafe (unsafeInterleaveIO)
 import UnliftIO.Exception (throwIO)
 
 -- TODO: add a Service that loads + caches the workspace config?
 
 -- | The `skelly` section in `hsproject.kdl`.
 data ProjectConfig = ProjectConfig
-  { packageFlags :: PackageFlags
+  { rootDir :: FilePath
+  , packageFlags :: PackageFlags
   , dependencyOverrides :: DependencyOverrides
   }
 
@@ -41,11 +50,13 @@ load loggingService = findConfig loggingService "hsproject.kdl" >>= loadFromFile
 
 loadFromFile :: FilePath -> IO ProjectConfig
 loadFromFile configPath =
-  KDL.decodeFileWith decoder configPath
+  KDL.decodeFileWith (decoder rootDir) configPath
     >>= either (throwIO . InvalidConfig configPath . KDL.renderDecodeError) pure
+ where
+  rootDir = takeDirectory configPath
 
-decoder :: KDL.DocumentDecoder ProjectConfig
-decoder = KDL.document . KDL.nodeWith "skelly" . KDL.children $ do
+decoder :: FilePath -> KDL.DocumentDecoder ProjectConfig
+decoder rootDir = KDL.document . KDL.nodeWith "skelly" . KDL.children $ do
   (packageFlags, dependencyOverrides) <-
     KDL.nodeWith "build" . KDL.children $ do
       packageFlags <-
@@ -67,3 +78,13 @@ decodeFlag = KDL.many . KDL.argWith $ parseFlag <$> KDL.text
 
 decodeDependencyOverride :: KDL.NodeDecoder (Map Text VersionRange)
 decodeDependencyOverride = KDL.children $ KDL.remainingUniqueNodesWith KDL.arg
+
+{----- Service -----}
+
+newtype Service = Service ProjectConfig
+
+instance (IsService opts Logging.Service) => IsService opts Service where
+  initService = do
+    loggingService <- loadService
+    config <- liftIO . unsafeInterleaveIO $ load loggingService
+    pure (Service config)

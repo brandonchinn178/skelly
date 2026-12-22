@@ -11,9 +11,11 @@ module Skelly.Core.Utils.InstalledPackageInfo (
 
 import Data.Text (Text)
 import Data.Text qualified as Text
-import Skelly.Core.Types.PackageId (PackageId (..), renderPackageId)
+import Skelly.Core.Types.PackageId (PackageId (..))
+import Skelly.Core.Types.PackageId qualified as PackageId
 import Skelly.Core.Types.Version (renderVersion)
-import Skelly.Core.Utils.Modules (ModuleName, renderModuleName)
+import Skelly.Core.Utils.ModuleName (ModuleName)
+import Skelly.Core.Utils.ModuleName qualified as ModuleName
 
 data InstalledPackageInfo = InstalledPackageInfo
   { installedPackageId :: PackageId
@@ -46,7 +48,7 @@ renderInstalledPackageInfo InstalledPackageInfo{..} =
     -- TODO: description
     -- TODO: category
     , "exposed: True"
-    , "exposed-modules:" <> stringList (map renderModuleName installedPackageModules)
+    , "exposed-modules:" <> stringList (map ModuleName.toText installedPackageModules)
     , -- TODO: hidden modules
       -- TODO: trusted
       "import-dirs: " <> Text.pack installedPackageLocation
@@ -56,7 +58,7 @@ renderInstalledPackageInfo InstalledPackageInfo{..} =
       -- TODO: extra-ghci-libraries
       -- TODO: include-dirs
       -- TODO: includes
-      "depends: " <> stringList (map renderPackageId installedPackageDeps)
+      "depends: " <> stringList (map PackageId.toText installedPackageDeps)
       -- TODO: hugs-options
       -- TODO: cc-options
       -- TODO: ld-options
@@ -66,7 +68,7 @@ renderInstalledPackageInfo InstalledPackageInfo{..} =
       -- TODO: haddock-html
     ]
  where
-  packageId = renderPackageId installedPackageId
+  packageId = PackageId.toText installedPackageId
 
   stringList = Text.concat . map ("\n  " <>) . sep ","
   sep s = \case

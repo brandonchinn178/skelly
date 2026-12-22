@@ -1,0 +1,81 @@
+{-# LANGUAGE OverloadedRecordDot #-}
+{-# LANGUAGE OverloadedStrings #-}
+{-# LANGUAGE NoFieldSelectors #-}
+
+module Skelly.Core.Build.Deps (
+  DepInfo (..),
+  downloadDeps,
+) where
+
+import Control.Monad (forM_, unless, (>=>))
+import Data.Text (Text)
+import Data.Text qualified as Text
+import Data.Text.IO qualified as Text
+import Skelly.Core.PackageIndex qualified as PackageIndex
+import Skelly.Core.Paths qualified as Paths
+import Skelly.Core.Types.PackageId (PackageId)
+import Skelly.Core.Types.PackageId qualified as PackageId
+import Skelly.Core.Utils.ModuleName qualified as ModuleName
+import System.Directory (doesDirectoryExist)
+import System.FilePath (takeDirectory, (</>))
+import UnliftIO.Async (pooledForConcurrently, pooledForConcurrently_)
+
+data DepInfo = DepInfo
+  { srcDirs :: [FilePath]
+  , includeDirs :: [FilePath]
+  }
+
+downloadDeps :: PackageIndex.Service -> [PackageId] -> IO [DepInfo]
+downloadDeps service pkgIds = do
+  PackageIndex.withPackageIndex service $ \index ->
+    PackageIndex.withIndexCursor index $ \cursor ->
+      -- TODO: don't download built-in packages like base, text, etc. use already precompiled versions
+      -- download package files
+      pooledForConcurrently pkgIds $ \pkgId -> do
+        pkgInfo <- PackageIndex.getPackageInfo cursor [] pkgId
+        let preprocessOpts =
+              PreprocessOptions
+                { defaultExtensions = pkgInfo.defaultExtensions
+                }
+
+        -- TODO: include hash of package id + PreprocessOptions (e.g. CPP options)
+        let dest = Paths.skellyCacheDir </> "packages" </> (Text.unpack . PackageId.toText) pkgId
+        let depInfo =
+              DepInfo
+                { srcDirs = map (dest </>) pkgInfo.srcDirs
+                , includeDirs = map (dest </>) pkgInfo.includeDirs
+                }
+
+        exists <- doesDirectoryExist dest
+        unless exists $ do
+          -- TODO: pass in dest directly instead of the parent
+          PackageIndex.downloadPackage index pkgId (takeDirectory dest)
+
+          -- preprocess files
+          pooledForConcurrently_ pkgInfo.modules $ \modl -> do
+            mPath <- ModuleName.findIn depInfo.srcDirs modl
+            forM_ mPath $ \path ->
+              Text.readFile path
+                >>= preprocessFile preprocessOpts
+                >>= Text.writeFile path
+
+        pure depInfo
+
+data PreprocessOptions = PreprocessOptions
+  { defaultExtensions :: [Text]
+  }
+
+preprocessFile :: PreprocessOptions -> Text -> IO Text
+preprocessFile opts =
+  addHeader
+    >=> resolveCpp
+ where
+  addHeader src
+    | null opts.defaultExtensions = pure src
+    | otherwise =
+        pure $
+          let pragma = "{-# LANGUAGE " <> Text.intercalate "," opts.defaultExtensions <> " #-}"
+           in pragma <> "\n" <> src
+
+  -- TODO: run cpphs with cpp-options from .cabal file
+  resolveCpp = pure

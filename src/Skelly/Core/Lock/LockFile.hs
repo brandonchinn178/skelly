@@ -1,19 +1,22 @@
 {-# LANGUAGE DuplicateRecordFields #-}
 {-# LANGUAGE LambdaCase #-}
+{-# LANGUAGE OverloadedRecordDot #-}
 {-# LANGUAGE OverloadedStrings #-}
 {-# LANGUAGE RecordWildCards #-}
 {-# LANGUAGE TypeApplications #-}
+{-# LANGUAGE NoFieldSelectors #-}
 
 module Skelly.Core.Lock.LockFile (
   LockFile (..),
   LockFilePackageInfo (..),
   LockFileDepInfo (..),
-  readLockFile,
-  writeLockFile,
+  getPath,
+  read,
+  write,
 
   -- * Low-level API
-  decodeLockFile,
-  encodeLockFile,
+  decode,
+  encode,
 ) where
 
 import Control.Monad (guard, (>=>))
@@ -31,10 +34,15 @@ import Data.Text.Encoding qualified as Text
 import Data.Text.IO qualified as Text
 import Data.Text.Lazy qualified as TextL
 import Data.Text.Lazy.Encoding qualified as TextL
+import GHC.Records (HasField (..))
 import Skelly.Core.Error (SkellyError (..))
-import Skelly.Core.Types.PackageId (PackageName)
+import Skelly.Core.Paths qualified as Paths
+import Skelly.Core.Types.PackageId (PackageId (..), PackageName)
 import Skelly.Core.Types.Version (Version, VersionRange)
+import System.FilePath ((</>))
+import UnliftIO.Directory (getCurrentDirectory)
 import UnliftIO.Exception (throwIO)
+import Prelude hiding (read)
 
 data LockFile = LockFile
   { ghcVersion :: Version
@@ -94,45 +102,57 @@ instance Aeson.FromJSON LockFileDepInfo where
     deps <- o .: "dependencies"
     pure LockFileDepInfo{..}
 
-readLockFile :: FilePath -> IO LockFile
-readLockFile fp = do
-  lockFileContent <- Text.readFile fp
-  either (throwIO . InvalidLockFile) pure $ decodeLockFile lockFileContent
+instance HasField "allDeps" LockFile [PackageId] where
+  getField lockFile =
+    [ PackageId{name = dep, version = info.version}
+    | (dep, info) <- Map.toList lockFile.dependencies
+    ]
 
-writeLockFile :: FilePath -> LockFile -> IO ()
-writeLockFile fp lockFile = Text.writeFile fp $ encodeLockFile lockFile <> "\n"
+getPath :: IO FilePath
+getPath = do
+  -- TODO: get directory of hsproject.kdl
+  projectDir <- getCurrentDirectory
+  pure $ projectDir </> Paths.skellyLockFile
+
+read :: FilePath -> IO LockFile
+read fp = do
+  lockFileContent <- Text.readFile fp
+  either (throwIO . InvalidLockFile) pure $ decode lockFileContent
+
+write :: FilePath -> LockFile -> IO ()
+write fp lockFile = Text.writeFile fp $ encode lockFile <> "\n"
 
 -- TODO: resolve merge conflicts
-decodeLockFile :: Text -> Either Text LockFile
-decodeLockFile = first Text.pack . Aeson.eitherDecode . TextL.encodeUtf8 . TextL.fromStrict
+decode :: Text -> Either Text LockFile
+decode = first Text.pack . Aeson.eitherDecode . TextL.encodeUtf8 . TextL.fromStrict
 
 -- | Encode lock file as a JSON string.
 --
 -- Manually rendering it ourselves to ensure we have control over the formatting
 -- (Aeson doesn't guarantee ordering of keys)
-encodeLockFile :: LockFile -> Text
-encodeLockFile LockFile{..} =
+encode :: LockFile -> Text
+encode LockFile{..} =
   render 0 $
     JsonObject
-      [ ("version", encode LOCK_FILE_VERSION_0)
-      , ("ghc-version", encode ghcVersion)
+      [ ("version", encodeJson LOCK_FILE_VERSION_0)
+      , ("ghc-version", encodeJson ghcVersion)
       , ("packages", encodeMap encodeLockFilePackageInfo packages)
       , ("dependencies", encodeMap encodeLockFileDepInfo dependencies)
       ]
  where
-  encode :: (Aeson.ToJSON a) => a -> Json
-  encode = JsonRaw . TextL.toStrict . TextL.decodeUtf8 . Aeson.encode
+  encodeJson :: (Aeson.ToJSON a) => a -> Json
+  encodeJson = JsonRaw . TextL.toStrict . TextL.decodeUtf8 . Aeson.encode
 
   encodeMap encodeVal m = JsonObject [(k, encodeVal v) | (k, v) <- Map.toAscList m]
   encodeLockFilePackageInfo LockFilePackageInfo{..} =
     JsonObject
-      [ ("dependencies", encodeMap encode deps)
+      [ ("dependencies", encodeMap encodeJson deps)
       ]
   encodeLockFileDepInfo LockFileDepInfo{..} =
     JsonObject
-      [ ("version", encode version)
-      , ("integrity", encode $ encodeDigest integrity)
-      , ("dependencies", encodeMap encode deps)
+      [ ("version", encodeJson version)
+      , ("integrity", encodeJson $ encodeDigest integrity)
+      , ("dependencies", encodeMap encodeJson deps)
       ]
 
   indent lvl = Text.replicate (lvl * 4) " "

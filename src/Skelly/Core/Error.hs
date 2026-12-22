@@ -18,8 +18,8 @@ import Data.Text qualified as Text
 import Skelly.Core.Types.PackageId (
   PackageId,
   PackageName,
-  renderPackageId,
  )
+import Skelly.Core.Types.PackageId qualified as PackageId
 import Skelly.Core.Types.Version (
   Version,
   VersionRange,
@@ -71,7 +71,7 @@ renderSkellyError = \case
   UnknownPackage package ->
     "Unknown package: " <> package
   PackageIdNotFound packageId ->
-    "Package not found: " <> renderPackageId packageId
+    "Package not found: " <> PackageId.toText packageId
   NoValidVersions package availableVersions versionRange ->
     Text.unlines
       [ "Package " <> package <> " has no versions in the range " <> renderVersionRange versionRange <> ":"
@@ -79,7 +79,7 @@ renderSkellyError = \case
       ]
   BadCabalFile packageId msg ->
     Text.unlines
-      [ "Could not parse cabal file for " <> renderPackageId packageId <> ":"
+      [ "Could not parse cabal file for " <> PackageId.toText packageId <> ":"
       , msg
       ]
   DependencyResolutionFailure msg -> "Failed to resolve dependencies:\n" <> msg
