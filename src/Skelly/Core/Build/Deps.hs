@@ -1,5 +1,7 @@
 {-# LANGUAGE OverloadedRecordDot #-}
 {-# LANGUAGE OverloadedStrings #-}
+{-# LANGUAGE RecordWildCards #-}
+{-# LANGUAGE UndecidableInstances #-}
 {-# LANGUAGE NoFieldSelectors #-}
 
 module Skelly.Core.Build.Deps (
@@ -11,7 +13,8 @@ import Control.Monad (forM_, unless, (>=>))
 import Data.Text (Text)
 import Data.Text qualified as Text
 import Data.Text.IO qualified as Text
-import Skelly.Core.Logging qualified as Logging
+import GHC.Records (HasField)
+import Skelly.Core.Output qualified as Output
 import Skelly.Core.PackageIndex qualified as PackageIndex
 import Skelly.Core.Paths qualified as Paths
 import Skelly.Core.Types.PackageId (PackageId)
@@ -27,9 +30,15 @@ data DepInfo = DepInfo
   , includeDirs :: [FilePath]
   }
 
-downloadDeps :: PackageIndex.Service -> [PackageId] -> IO [DepInfo]
+downloadDeps ::
+  ( HasField "pkgIndex" service PackageIndex.Service
+  , HasField "output" service Output.OutputFunc
+  ) =>
+  service ->
+  [PackageId] ->
+  IO [DepInfo]
 downloadDeps service pkgIds = do
-  PackageIndex.withPackageIndex service $ \index ->
+  PackageIndex.withPackageIndex service.pkgIndex $ \index ->
     PackageIndex.withIndexCursor index $ \cursor ->
       -- TODO: don't download built-in packages like base, text, etc. use already precompiled versions
       -- download package files
@@ -52,7 +61,8 @@ downloadDeps service pkgIds = do
         exists <- doesDirectoryExist dest
         unless exists $ do
           withSystemTempDirectory ("downloadDeps-" <> pkgIdStr) $ \tmpdir -> do
-            Logging.debug $ "Downloading: " <> PackageId.toText pkgId
+            -- TODO: concurrent-output
+            service.output $ "Downloading: " <> PackageId.toText pkgId
             PackageIndex.downloadPackage index pkgId tmpdir
 
             let tmpSrcDirs = map ((tmpdir </> pkgIdStr) </>) pkgInfo.srcDirs

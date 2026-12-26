@@ -32,6 +32,7 @@ import Skelly.Core.CompilerEnv qualified as CompilerEnv
 import Skelly.Core.Lock qualified as Lock
 import Skelly.Core.Lock.LockFile qualified as LockFile
 import Skelly.Core.Logging qualified as Logging
+import Skelly.Core.Output qualified as Output
 import Skelly.Core.PackageConfig (PackageConfig)
 import Skelly.Core.PackageConfig qualified as PackageConfig
 import Skelly.Core.PackageIndex qualified as PackageIndex
@@ -47,7 +48,8 @@ import UnliftIO.Directory (createDirectoryIfMissing)
 import UnliftIO.Temporary (withSystemTempDirectory)
 
 data Service = Service
-  { pkgIndexService :: PackageIndex.Service
+  { pkgIndex :: PackageIndex.Service
+  , output :: Output.OutputFunc
   , packageConfig :: PackageConfig
   , projectConfig :: ProjectConfig
   , compilerEnv :: CompilerEnv
@@ -59,19 +61,14 @@ instance
   IsService opts Service
   where
   initService = do
-    pkgIndexService <- loadService
+    pkgIndex <- loadService
+    Output.Service output <- loadService
     PackageConfig.Service packageConfig <- loadService
     ProjectConfig.Service projectConfig <- loadService
     CompilerEnv.Service compilerEnv <- loadService
     lockService <- loadService
-    pure
-      Service
-        { pkgIndexService
-        , packageConfig
-        , projectConfig
-        , compilerEnv
-        , checkLockFile = Lock.run lockService Lock.Options
-        }
+    let checkLockFile = Lock.run lockService Lock.Options
+    pure Service{..}
 
 {----- Options -----}
 
@@ -120,7 +117,7 @@ run service _ = do
 
   (depInfos, srcPaths) <-
     concurrently
-      (downloadDeps service.pkgIndexService lockFile.allDeps)
+      (downloadDeps service lockFile.allDeps)
       (setupSrcDir distSrcDir service.packageConfig)
 
   let includeArgs =
