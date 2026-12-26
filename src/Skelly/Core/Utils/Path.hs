@@ -1,28 +1,49 @@
-{-# LANGUAGE RecordWildCards #-}
+{-# LANGUAGE OverloadedRecordDot #-}
+{-# LANGUAGE NoFieldSelectors #-}
 
 module Skelly.Core.Utils.Path (
-  listFiles,
-  ListFilesOptions (..),
+  -- * catchDNE
+  catchDNE,
+
+  -- * listDirectoryRecur
+  listDirectoryRecur,
+  ListDirectoryRecurOptions (..),
 ) where
 
+import Control.Monad (guard)
 import Skelly.Core.Utils.Default (DefaultOptions (..))
-import System.Directory as X
+import System.Directory (
+  doesDirectoryExist,
+  listDirectory,
+  pathIsSymbolicLink,
+ )
 import System.FilePath ((</>))
+import System.IO.Error (isDoesNotExistError)
+import UnliftIO.Exception (catchJust)
 
-data ListFilesOptions = ListFilesOptions
-  { listFilesFollowSymlinks :: Bool
-  , listFilesExcludeDirs :: [FilePath]
+{----- catchDNE -----}
+
+catchDNE :: IO a -> IO (Maybe a)
+catchDNE m = (Just <$> m) `catchDNE'` (\_ -> pure Nothing)
+ where
+  catchDNE' = catchJust $ \e -> guard (isDoesNotExistError e) >> Just e
+
+{----- listDirectoryRecur -----}
+
+data ListDirectoryRecurOptions = ListDirectoryRecurOptions
+  { followSymlinks :: Bool
+  , excludeDirs :: [FilePath]
   }
 
-instance DefaultOptions ListFilesOptions where
+instance DefaultOptions ListDirectoryRecurOptions where
   defaultOpts =
-    ListFilesOptions
-      { listFilesFollowSymlinks = False
-      , listFilesExcludeDirs = []
+    ListDirectoryRecurOptions
+      { followSymlinks = False
+      , excludeDirs = []
       }
 
-listFiles :: ListFilesOptions -> FilePath -> IO [FilePath]
-listFiles ListFilesOptions{..} = go
+listDirectoryRecur :: ListDirectoryRecurOptions -> FilePath -> IO [FilePath]
+listDirectoryRecur opts = go
  where
   go dir = do
     entries <- listDirectory dir
@@ -30,8 +51,8 @@ listFiles ListFilesOptions{..} = go
       let entryPath = dir </> entryName
       shouldRecurse <-
         doesDirectoryExist entryPath
-          <&&> (pure listFilesFollowSymlinks <||> (not <$> pathIsSymbolicLink entryPath))
-          <&&> pure (entryName `notElem` listFilesExcludeDirs)
+          <&&> (pure opts.followSymlinks <||> (not <$> pathIsSymbolicLink entryPath))
+          <&&> pure (entryName `notElem` opts.excludeDirs)
       if shouldRecurse
         then map (entryName </>) <$> go entryPath
         else pure [entryName]

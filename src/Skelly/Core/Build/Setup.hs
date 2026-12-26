@@ -13,16 +13,16 @@ import Control.Monad (forM)
 import Data.List (isPrefixOf)
 import Data.Map (Map)
 import Data.Map qualified as Map
+import Data.Maybe (fromMaybe)
 import Data.Text (Text)
 import Data.Text qualified as Text
 import Data.Text.IO qualified as Text
 import Skelly.Core.PackageConfig (PackageConfig (..))
 import Skelly.Core.Utils.Default (DefaultOptions (defaultOpts))
-import Skelly.Core.Utils.Path (listFiles)
+import Skelly.Core.Utils.Path (catchDNE, listDirectoryRecur)
 import System.Directory (
   copyFile,
   createDirectoryIfMissing,
-  doesDirectoryExist,
   doesFileExist,
   listDirectory,
  )
@@ -67,7 +67,7 @@ setupLibs destDir pkgConfig = do
  where
   srcDirs = ["src"] -- TODO: from PackageConfig
   getSrcs srcDir = do
-    files <- listFiles defaultOpts $ pkgConfig.rootDir </> srcDir
+    files <- listDirectoryRecur defaultOpts $ pkgConfig.rootDir </> srcDir
     pure . map (srcDir,) . filter isSrc $ files
   isSrc fp = takeExtensions fp == ".hs" && not (isAutoBin fp)
   isAutoBin fp = fp == "Main.hs" || "bin/" `isPrefixOf` fp
@@ -110,8 +110,7 @@ setupBins destDir pkgConfig = do
     pure $ if exists then Map.singleton pkgConfig.name path else Map.empty
   autoDiscoveredBinDir srcDir = do
     let dir = srcDir </> "bin"
-    exists <- doesDirectoryExist dir
-    files <- if exists then listDirectory dir else pure []
+    files <- fmap (fromMaybe []) . catchDNE $ listDirectory dir
     pure . Map.fromList $
       [ (Text.pack $ takeBaseName f, f)
       | f <- files

@@ -13,10 +13,11 @@ module Skelly.Core.Utils.ModuleName (
 
 import Control.Monad (guard)
 import Data.Char (isDigit, isLower, isUpper)
-import Data.Maybe (listToMaybe)
+import Data.Maybe (fromMaybe, listToMaybe)
 import Data.Text (Text)
 import Data.Text qualified as Text
 import GHC.Records (HasField (..))
+import Skelly.Core.Utils.Path (catchDNE)
 import System.Directory (doesFileExist, listDirectory)
 import System.FilePath (
   addExtension,
@@ -78,7 +79,7 @@ findIn srcDirs modName = firstJustM findIn' srcDirs
     exists <- doesFileExist modPath
     if exists then pure (Just modPath) else pure Nothing
   findAnyExt modPath = do
-    entries <- listDirectory (takeDirectory modPath)
+    entries <- fmap (fromMaybe []) . catchDNE $ listDirectory (takeDirectory modPath)
     files <- filterM doesFileExist entries
     pure . listToMaybe $
       [ replaceFileName modPath f
