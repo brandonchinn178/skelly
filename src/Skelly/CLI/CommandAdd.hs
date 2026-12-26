@@ -64,19 +64,15 @@ commandAdd =
       _ -> Opt.readerError $ Text.unpack $ "Dependency specified with invalid format: " <> arg
 
 instance
-  ( IsService opts Logging.Service
-  , IsService opts PackageIndex.Service
-  ) =>
+  (IsService opts PackageIndex.Service) =>
   IsService opts Service
   where
   initService = do
-    loggingService <- loadService
     packageIndexService <- loadService
     CompilerEnv.Service compilerEnv <- loadService
     pure
       Service
-        { loggingService
-        , modifyRawConfig = PackageConfig.modify loggingService
+        { modifyRawConfig = PackageConfig.modify
         , getPreferredVersion = \pkgName ->
             PackageIndex.withCursor packageIndexService $ \cursor -> do
               PackageIndex.PackageVersionInfo{..} <- PackageIndex.getPackageVersionInfo cursor pkgName
@@ -88,8 +84,7 @@ instance
 {----- Execution -----}
 
 data Service = Service
-  { loggingService :: Logging.Service
-  , modifyRawConfig :: (KDL.Document -> KDL.Document) -> IO ()
+  { modifyRawConfig :: (KDL.Document -> KDL.Document) -> IO ()
   , getPreferredVersion :: PackageName -> IO Version
   }
 
@@ -104,8 +99,6 @@ run service opts = do
   deps <- mapM resolveRange opts.dependencies
   service.modifyRawConfig $ \doc -> foldl' addDependency doc deps
  where
-  Service{loggingService} = service
-
   -- If a range isn't specified, default to "^X.Y.Z", where "X.Y.Z" is the
   -- most recent version on Hackage currently.
   resolveRange (dep, mRange) = do
@@ -115,7 +108,7 @@ run service opts = do
         -- TODO: ensure version is compatible with other bounds
         -- TODO: if package already in deps, update the version
         Nothing -> VersionWithOp VERSION_PVP_MAJOR <$> service.getPreferredVersion dep
-    loggingService.debug $
+    Logging.debug $
       "Adding dependency: " <> dep <> " => " <> renderVersionRange range
     pure (dep, range)
 

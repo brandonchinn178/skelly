@@ -21,6 +21,7 @@ module Skelly.CLI.Command (
 
 import Data.Text (Text)
 import Options.Applicative qualified as Opt
+import Skelly.Core.Logging qualified as Logging
 import Skelly.Core.Service (IsService)
 import Skelly.Core.Utils.HList (HList (..))
 import Skelly.Core.Utils.HList qualified as HList
@@ -31,7 +32,9 @@ import Skelly.Core.Utils.HList qualified as HList
 -- at any level, the parent can pass down multiple option types to the children.
 data CommandSpec parentOpts
   = forall opts service.
-    (IsService (opts ': HList.HConcatR parentOpts) service) =>
+    ( IsService (opts ': HList.HConcatR parentOpts) service
+    , IsService (opts ': HList.HConcatR parentOpts) Logging.Service
+    ) =>
     CommandSpec
       { cmdName :: String
       , cmdDesc :: String
@@ -49,7 +52,9 @@ data CommandSpec parentOpts
 
 data ParsedCommand
   = forall allOpts service.
-  (IsService allOpts service) =>
+  ( IsService allOpts service
+  , IsService allOpts Logging.Service
+  ) =>
   ParsedCommand
   { cmdAction :: service -> IO ()
   , cmdParsedOptions :: HList allOpts

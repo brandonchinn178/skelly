@@ -1,7 +1,4 @@
-{-# LANGUAGE FlexibleContexts #-}
-{-# LANGUAGE FlexibleInstances #-}
-{-# LANGUAGE LambdaCase #-}
-{-# LANGUAGE MultiParamTypeClasses #-}
+{-# LANGUAGE DuplicateRecordFields #-}
 {-# LANGUAGE OverloadedRecordDot #-}
 {-# LANGUAGE OverloadedStrings #-}
 {-# LANGUAGE RecordWildCards #-}
@@ -9,54 +6,90 @@
 {-# LANGUAGE NoFieldSelectors #-}
 
 module Skelly.Core.Logging (
-  -- * Service
-  Service (..),
+  init,
   Options (..),
-
-  -- ** Modifiers
-  modifyMessage,
-  prependMessage,
-  addContext,
-
-  -- * Low level API
   LogLevel (..),
 
-  -- * Test helpers
-  disabledService,
+  -- * Logger
+  Logger (..),
+  getLogger,
+
+  -- * Service
+  Service (..),
+
+  -- * Loggers
+  log,
+  debug,
+  info,
+  warn,
+  error,
+  traceDebug,
+  traceInfo,
+  traceWarn,
+  traceError,
 ) where
 
+import Control.Monad (when)
+import Data.IORef (IORef, newIORef, readIORef, writeIORef)
 import Data.Text (Text)
+import Data.Text qualified as Text
 import Data.Text.IO qualified as Text
-import GHC.Records (HasField (..))
+import Data.Time (UTCTime, getCurrentTime)
+import Data.Time.Format.ISO8601 (iso8601Show)
+import GHC.Stack qualified as Stack
 import Skelly.Core.Service (Has, IsService (..), getOpts)
-
-data Service = Service
-  { options :: Options
-  , doLog :: LogLevel -> Text -> IO ()
-  }
+import Skelly.Core.Utils.Default (DefaultOptions (..))
+import Skelly.Core.Utils.Term qualified as Term
+import System.IO qualified as IO
+import System.IO.Unsafe (unsafePerformIO)
+import Prelude hiding (error, init, log)
 
 data Options = Options
-  { logLevel :: LogLevel
+  { level :: LogLevel
+  , verbose :: Bool
+  , color :: Bool
   }
 
-instance (Has Options opts) => IsService opts Service where
-  initService = do
-    options <- getOpts
-    let doLog level msg =
-          if level >= options.logLevel
-            then Text.putStrLn $ "[" <> displayLevel level <> "] " <> msg
-            else pure ()
-    pure Service{..}
+instance DefaultOptions Options where
+  defaultOpts =
+    Options
+      { level = LevelWarn
+      , verbose = True
+      , color = True
+      }
 
-disabledService :: Service
-disabledService =
-  Service
-    { options =
-        Options
-          { logLevel = LevelDebug
-          }
-    , doLog = \_ _ -> pure ()
+newtype Service = Service Options
+instance (Has Options opts) => IsService opts Service where
+  initService = Service <$> getOpts
+
+globalOptionsRef :: IORef Options
+globalOptionsRef = unsafePerformIO $ newIORef defaultOpts
+{-# OPAQUE globalOptionsRef #-}
+
+-- | Initialize logging for the process.
+--
+-- Must only be called once.
+init :: Options -> IO ()
+init opts = do
+  -- TODO: determine if we should use color (e.g. TERM, NO_COLOR)
+  writeIORef globalOptionsRef opts
+
+data Logger = Logger
+  { options :: Options
+  , run :: LogRecord -> IO ()
+  }
+
+new :: Options -> Logger
+new options =
+  Logger
+    { options
+    , run = \record -> do
+        when (record.level >= options.level) $ do
+          Text.hPutStrLn IO.stderr $ renderRecord options record
     }
+
+getLogger :: IO Logger
+getLogger = new <$> readIORef globalOptionsRef
 
 data LogLevel
   = LevelDebug
@@ -65,31 +98,95 @@ data LogLevel
   | LevelError
   deriving (Show, Eq, Ord)
 
-displayLevel :: LogLevel -> Text
-displayLevel = \case
+addColor :: LogLevel -> Text -> Text
+addColor = \case
+  LevelDebug -> Term.gray
+  LevelInfo -> Term.blue
+  LevelWarn -> Term.yellow
+  LevelError -> Term.red
+
+renderLevel :: LogLevel -> Text
+renderLevel = \case
   LevelDebug -> "DEBUG"
   LevelInfo -> "INFO"
   LevelWarn -> "WARN"
   LevelError -> "ERROR"
 
-instance HasField "logLevel" Service LogLevel where
-  getField = (.options.logLevel)
-instance HasField "log" Service (LogLevel -> Text -> IO ()) where
-  getField = (.doLog)
-instance HasField "debug" Service (Text -> IO ()) where
-  getField service = service.log LevelDebug
-instance HasField "info" Service (Text -> IO ()) where
-  getField service = service.log LevelInfo
-instance HasField "warn" Service (Text -> IO ()) where
-  getField service = service.log LevelWarn
-instance HasField "error" Service (Text -> IO ()) where
-  getField service = service.log LevelError
+data LogRecord = LogRecord
+  { time :: UTCTime
+  , level :: LogLevel
+  , invokerFunc :: Text
+  , invokerLoc :: Stack.SrcLoc
+  , message :: Text
+  }
 
-modifyMessage :: (Text -> Text) -> Service -> Service
-modifyMessage f service = service{doLog = \lvl msg -> service.log lvl (f msg)}
+renderRecord :: Options -> LogRecord -> Text
+renderRecord opts record =
+  (if opts.color then addColor record.level else id) $
+    if opts.verbose
+      then verboseLog
+      else minimalLog
+ where
+  verboseLog =
+    Text.unwords
+      [ "[" <> Text.pack (iso8601Show record.time) <> "]"
+      , "[" <> Text.pack record.invokerLoc.srcLocModule <> "." <> record.invokerFunc <> "]"
+      , "[" <> renderLevel record.level <> "]"
+      , record.message
+      ]
 
-prependMessage :: Text -> Service -> Service
-prependMessage s = modifyMessage (s <>)
+  minimalLog =
+    Text.unwords
+      [ renderLevel record.level
+      , "-"
+      , record.message
+      ]
 
-addContext :: Text -> Service -> Service
-addContext label = prependMessage $ "[" <> label <> "] "
+log :: (Stack.HasCallStack) => LogLevel -> Text -> IO ()
+log level message = do
+  logger <- getLogger
+  time <- getCurrentTime
+  let (invokerFunc, invokerLoc) =
+        case Stack.getCallStack Stack.callStack of
+          (func, loc) : _ -> (Text.pack func, loc)
+          [] -> (unknownFunc, unknownLoc)
+  logger.run LogRecord{..}
+ where
+  unknownFunc = "<unknown>"
+  unknownLoc =
+    Stack.SrcLoc
+      { srcLocPackage = "<unknown>"
+      , srcLocModule = "<unknown>"
+      , srcLocFile = "<unknown>"
+      , srcLocStartLine = -1
+      , srcLocStartCol = -1
+      , srcLocEndLine = -1
+      , srcLocEndCol = -1
+      }
+
+debug :: (Stack.HasCallStack) => Text -> IO ()
+debug msg = Stack.withFrozenCallStack $ log LevelDebug msg
+
+info :: (Stack.HasCallStack) => Text -> IO ()
+info msg = Stack.withFrozenCallStack $ log LevelInfo msg
+
+warn :: (Stack.HasCallStack) => Text -> IO ()
+warn msg = Stack.withFrozenCallStack $ log LevelWarn msg
+
+error :: (Stack.HasCallStack) => Text -> IO ()
+error msg = Stack.withFrozenCallStack $ log LevelError msg
+
+trace :: (Stack.HasCallStack) => LogLevel -> Text -> a -> a
+trace level message a = unsafePerformIO $ log level message >> pure a
+
+traceDebug :: (Stack.HasCallStack) => Text -> a -> a
+traceDebug msg a = Stack.withFrozenCallStack $ trace LevelDebug msg a
+
+traceInfo :: (Stack.HasCallStack) => Text -> a -> a
+traceInfo msg a = Stack.withFrozenCallStack $ trace LevelInfo msg a
+
+traceWarn :: (Stack.HasCallStack) => Text -> a -> a
+traceWarn msg a = Stack.withFrozenCallStack $ trace LevelWarn msg a
+
+traceError :: (Stack.HasCallStack) => Text -> a -> a
+traceError msg a = Stack.withFrozenCallStack $ trace LevelError msg a

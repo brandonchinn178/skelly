@@ -12,13 +12,13 @@ import System.FilePath (takeDirectory, (</>))
 import UnliftIO.Directory (doesFileExist, getCurrentDirectory)
 import UnliftIO.Exception (throwIO)
 
-findConfig :: Logging.Service -> FilePath -> IO FilePath
-findConfig loggingService configName = do
+findConfig :: FilePath -> IO FilePath
+findConfig configName = do
   paths <- getConfigPaths <$> getCurrentDirectory
   findM doesFileExist paths >>= \case
     Nothing -> throwIO $ NoConfig configName paths
     Just fp -> do
-      loggingService.debug . Text.pack $ "Found " <> configName <> " at: " <> fp
+      Logging.debug . Text.pack $ "Found " <> configName <> " at: " <> fp
       pure fp
  where
   getConfigPaths dir =

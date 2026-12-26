@@ -29,7 +29,6 @@ import Data.Typeable (TypeRep, Typeable, typeRep)
 import Skelly.Core.Utils.HList (HList)
 import Skelly.Core.Utils.HList qualified as HList
 
--- TODO: Move to Skelly.Core.Service
 class (Typeable a) => IsService opts a where
   initService :: RegistryM opts a
 

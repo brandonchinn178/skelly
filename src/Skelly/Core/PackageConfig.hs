@@ -27,8 +27,7 @@ import Data.Map.Strict (Map)
 import Data.Text.IO qualified as Text
 import KDL qualified
 import Skelly.Core.Error (SkellyError (..))
-import Skelly.Core.Logging qualified as Logging
-import Skelly.Core.Service (IsService (..), loadService)
+import Skelly.Core.Service (IsService (..))
 import Skelly.Core.Types.PackageId (PackageName)
 import Skelly.Core.Types.Version (Version, VersionRange)
 import Skelly.Core.Utils.Config (findConfig)
@@ -78,11 +77,11 @@ type DependencyMap = Map PackageName VersionRange
 
 {----- Load a PackageConfig -----}
 
-load :: Logging.Service -> IO PackageConfig
-load loggingService = findPackageConfig loggingService >>= loadFromFile
+load :: IO PackageConfig
+load = findPackageConfig >>= loadFromFile
 
-findPackageConfig :: Logging.Service -> IO FilePath
-findPackageConfig loggingService = findConfig loggingService "hspackage.kdl"
+findPackageConfig :: IO FilePath
+findPackageConfig = findConfig "hspackage.kdl"
 
 loadFromFile :: FilePath -> IO PackageConfig
 loadFromFile path =
@@ -140,9 +139,9 @@ decoder rootDir = KDL.document $ do
 
 {----- Modify a config -----}
 
-modify :: Logging.Service -> (KDL.Document -> KDL.Document) -> IO ()
-modify loggingService f = do
-  fp <- findPackageConfig loggingService
+modify :: (KDL.Document -> KDL.Document) -> IO ()
+modify f = do
+  fp <- findPackageConfig
   doc <- KDL.parseFile fp >>= either (throwIO . InvalidConfig fp) pure
   let doc' = f doc
   Text.writeFile fp $ KDL.render doc'
@@ -151,8 +150,7 @@ modify loggingService f = do
 
 newtype Service = Service PackageConfig
 
-instance (IsService opts Logging.Service) => IsService opts Service where
+instance IsService opts Service where
   initService = do
-    loggingService <- loadService
-    config <- liftIO . unsafeInterleaveIO $ load loggingService
+    config <- liftIO . unsafeInterleaveIO $ load
     pure (Service config)

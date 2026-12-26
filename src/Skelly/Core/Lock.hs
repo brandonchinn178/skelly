@@ -31,7 +31,6 @@ import Skelly.Core.Lock.LockFile (
   LockFilePackageInfo,
  )
 import Skelly.Core.Lock.LockFile qualified as LockFile
-import Skelly.Core.Logging qualified as Logging
 import Skelly.Core.PackageConfig (PackageConfig)
 import Skelly.Core.PackageConfig qualified as PackageConfig
 import Skelly.Core.ProjectConfig (ProjectConfig)
@@ -44,21 +43,17 @@ import UnliftIO.Directory (doesFileExist)
 import UnliftIO.Exception (fromEither)
 
 data Service = Service
-  { loggingService :: Logging.Service
-  , projectConfig :: ProjectConfig
+  { projectConfig :: ProjectConfig
   , packageConfig :: PackageConfig
   , compilerEnv :: CompilerEnv
   , solveDeps :: Map PackageName VersionRange -> IO [Solver.SolvedPackage]
   }
 
 instance
-  ( IsService opts Logging.Service
-  , IsService opts Solver.Service
-  ) =>
+  (IsService opts Solver.Service) =>
   IsService opts Service
   where
   initService = do
-    loggingService <- loadService
     ProjectConfig.Service projectConfig <- loadService
     PackageConfig.Service packageConfig <- loadService
     CompilerEnv.Service compilerEnv <- loadService

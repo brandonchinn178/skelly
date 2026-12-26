@@ -45,7 +45,6 @@ import Skelly.Core.Error (
   SkellyError (..),
   internalError,
  )
-import Skelly.Core.Logging qualified as Logging
 import Skelly.Core.PackageIndex qualified as PackageIndex
 import Skelly.Core.PackageIndex.Interface (PackageVersionInfo (preferredVersionRange))
 import Skelly.Core.ProjectConfig (DependencyOverrides, PackageFlags)
@@ -67,25 +66,20 @@ import UnliftIO.Exception (throwIO)
 type PackageDeps = Map PackageName VersionRange
 
 data Service = Service
-  { loggingService :: Logging.Service
-  , withCursor :: forall a. (PackageIndex.PackageIndexCursor -> IO a) -> IO a
+  { withCursor :: forall a. (PackageIndex.PackageIndexCursor -> IO a) -> IO a
   , getPackageDeps :: PackageIndex.PackageIndexCursor -> FlagAssignment -> PackageId -> IO PackageDeps
   , getPackageVersionInfo :: PackageIndex.PackageIndexCursor -> PackageName -> IO PackageIndex.PackageVersionInfo
   }
 
 instance
-  ( IsService opts Logging.Service
-  , IsService opts PackageIndex.Service
-  ) =>
+  (IsService opts PackageIndex.Service) =>
   IsService opts Service
   where
   initService = do
-    loggingService <- loadService
     pkgIndexService <- loadService
     pure
       Service
-        { loggingService
-        , withCursor = PackageIndex.withCursor pkgIndexService
+        { withCursor = PackageIndex.withCursor pkgIndexService
         , getPackageDeps = \flags cursor -> fmap (.dependencies) . PackageIndex.getPackageInfo flags cursor
         , getPackageVersionInfo = PackageIndex.getPackageVersionInfo
         }

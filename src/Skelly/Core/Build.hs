@@ -47,8 +47,7 @@ import UnliftIO.Directory (createDirectoryIfMissing)
 import UnliftIO.Temporary (withSystemTempDirectory)
 
 data Service = Service
-  { loggingService :: Logging.Service
-  , pkgIndexService :: PackageIndex.Service
+  { pkgIndexService :: PackageIndex.Service
   , packageConfig :: PackageConfig
   , projectConfig :: ProjectConfig
   , compilerEnv :: CompilerEnv
@@ -56,13 +55,10 @@ data Service = Service
   }
 
 instance
-  ( IsService opts Logging.Service
-  , IsService opts PackageIndex.Service
-  ) =>
+  (IsService opts PackageIndex.Service) =>
   IsService opts Service
   where
   initService = do
-    loggingService <- loadService
     pkgIndexService <- loadService
     PackageConfig.Service packageConfig <- loadService
     ProjectConfig.Service projectConfig <- loadService
@@ -70,8 +66,7 @@ instance
     lockService <- loadService
     pure
       Service
-        { loggingService
-        , pkgIndexService
+        { pkgIndexService
         , packageConfig
         , projectConfig
         , compilerEnv
@@ -113,11 +108,11 @@ run service _ = do
     service.checkLockFile >>= \case
       Lock.LockFileUpToDate{file} -> pure file
       Lock.LockFileNew{path, file} -> do
-        loggingService.info $ "Lock file missing. Generated at: " <> Text.pack path
+        Logging.info $ "Lock file missing. Generated at: " <> Text.pack path
         LockFile.write path file
         pure file
       Lock.LockFileOutdated{old} -> do
-        loggingService.warn "Lock file outdated. Rerun `skelly lock` to regenerate. Using stale lock file..."
+        Logging.warn "Lock file outdated. Rerun `skelly lock` to regenerate. Using stale lock file..."
         pure old
 
   let distSrcDir = distDir </> "src"
@@ -160,8 +155,6 @@ run service _ = do
   -- TODO: build tests
   pure ()
  where
-  Service{loggingService} = service
-
   distDir =
     Paths.packageDistDir
       service.projectConfig.rootDir
@@ -171,8 +164,9 @@ run service _ = do
 
 -- TODO: log what modules are being built
 ghcBuild :: Service -> [String] -> IO ()
-ghcBuild service args' = withSystemTempDirectory "skelly-ghc" $ \tmpdir -> do
-  loggingService.debug $ "Running ghc: " <> (Text.pack . show) args
+ghcBuild service args0 = withSystemTempDirectory "skelly-ghc" $ \tmpdir -> do
+  args <- loadArgs
+  Logging.debug $ "Running ghc: " <> (Text.pack . show) args
 
   let argFile = tmpdir </> "ghc-args"
   writeFile argFile (unlines args)
@@ -187,19 +181,18 @@ ghcBuild service args' = withSystemTempDirectory "skelly-ghc" $ \tmpdir -> do
       ExitSuccess -> pure ()
       code@(ExitFailure _) -> exitWith code
  where
-  Service{loggingService} = service
-
-  args =
+  loadArgs = do
+    logger <- Logging.getLogger
     -- TODO: allow specifying ghc options on command line
     -- TODO: -j
     -- TODO: -O2 for release mode
     -- TODO: -Wall
     -- TODO: -Werror for only local
-    concat
-      [ case loggingService.logLevel of
+    pure . concat $
+      [ case logger.options.level of
           Logging.LevelDebug -> ["-v1"]
           Logging.LevelInfo -> ["-v1"]
           Logging.LevelWarn -> ["-v1"]
           Logging.LevelError -> ["-v0"]
-      , args'
+      , args0
       ]

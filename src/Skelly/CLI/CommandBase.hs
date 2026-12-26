@@ -8,8 +8,10 @@ module Skelly.CLI.CommandBase (
 ) where
 
 import Options.Applicative qualified as Opt
+import Skelly.Core.Logging (Options (..))
 import Skelly.Core.Logging qualified as Logging
 import Skelly.Core.PackageIndex qualified as PackageIndex
+import Skelly.Core.Utils.Default (defaultOpts)
 import Skelly.Core.Utils.HList (HList (..))
 
 type BaseOptions = HList '[Logging.Options, PackageIndex.HackageOptions]
@@ -17,19 +19,27 @@ type BaseOptions = HList '[Logging.Options, PackageIndex.HackageOptions]
 parseBaseOptions :: Opt.Parser BaseOptions
 parseBaseOptions = do
   optionVerbose <-
-    Opt.switch . mconcat $
+    fmap length . Opt.many . Opt.flag' () . mconcat $
       [ Opt.long "verbose"
       , Opt.short 'v'
-      , Opt.help "Output more verbose logs"
+      , Opt.help "Output more verbose logs (repeatable up to -vvv)"
       ]
   pure $
-    let
-      logOptions =
-        Logging.Options
-          { logLevel = if optionVerbose then Logging.LevelDebug else Logging.LevelInfo
-          }
+    toLoggingOptions optionVerbose
+      `HCons` toPackageIndexHackageOptions ()
+      `HCons` HNil
 
-      -- TODO: allow user to configure the index provider + hackage opts
-      packageIndexOptions = PackageIndex.defaultHackageOptions
-     in
-      logOptions `HCons` packageIndexOptions `HCons` HNil
+toLoggingOptions :: Int -> Logging.Options
+toLoggingOptions verbosity =
+  foldr (\f acc -> acc . f) id (take verbosity updates) $
+    defaultOpts
+ where
+  updates =
+    [ \opts -> opts{level = Logging.LevelInfo}
+    , \opts -> opts{level = Logging.LevelDebug}
+    , \opts -> opts{verbose = True}
+    ]
+
+-- TODO: allow user to configure the index provider + hackage opts
+toPackageIndexHackageOptions :: () -> PackageIndex.HackageOptions
+toPackageIndexHackageOptions _ = PackageIndex.defaultHackageOptions
