@@ -11,6 +11,7 @@ import Control.Monad (forM_, unless, (>=>))
 import Data.Text (Text)
 import Data.Text qualified as Text
 import Data.Text.IO qualified as Text
+import Skelly.Core.Logging qualified as Logging
 import Skelly.Core.PackageIndex qualified as PackageIndex
 import Skelly.Core.Paths qualified as Paths
 import Skelly.Core.Types.PackageId (PackageId)
@@ -48,6 +49,7 @@ downloadDeps service pkgIds = do
 
         exists <- doesDirectoryExist dest
         unless exists $ do
+          Logging.debug $ "Downloading: " <> PackageId.toText pkgId
           -- TODO: pass in dest directly instead of the parent
           PackageIndex.downloadPackage index pkgId (takeDirectory dest)
 

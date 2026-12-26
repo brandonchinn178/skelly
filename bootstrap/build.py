@@ -205,7 +205,7 @@ class HsPackage(NamedTuple):
             f"executable {name}",
             f"  default-language: GHC2024",
             f"  main-is: src/Main.hs",
-            f"  ghc-options: -Wall -Werror",  # TODO: add this dynamically
+            f"  ghc-options: -Wall -Werror -threaded",  # TODO: add this dynamically
             f"  build-depends:",
             f"    {name},",
             *(f"    {dep}," for dep in lib_deps),

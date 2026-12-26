@@ -35,7 +35,7 @@ import Data.Text (Text)
 import Data.Text qualified as Text
 import Data.Text.IO qualified as Text
 import Data.Time (UTCTime, getCurrentTime)
-import Data.Time.Format.ISO8601 (iso8601Show)
+import Data.Time qualified as Time
 import GHC.Stack qualified as Stack
 import Skelly.Core.Service (Has, IsService (..), getOpts)
 import Skelly.Core.Utils.Default (DefaultOptions (..))
@@ -115,7 +115,6 @@ renderLevel = \case
 data LogRecord = LogRecord
   { time :: UTCTime
   , level :: LogLevel
-  , invokerFunc :: Text
   , invokerLoc :: Stack.SrcLoc
   , message :: Text
   }
@@ -127,10 +126,19 @@ renderRecord opts record =
       then verboseLog
       else minimalLog
  where
+  time = Text.pack $ Time.formatTime Time.defaultTimeLocale "%Y-%m-%dT%H:%M:%S%3QZ" record.time
+  loc =
+    let Stack.SrcLoc{..} = record.invokerLoc
+     in Text.intercalate ":" $
+          [ Text.pack srcLocModule
+          , Text.show srcLocStartLine
+          , Text.show srcLocStartCol
+          ]
+
   verboseLog =
     Text.unwords
-      [ "[" <> Text.pack (iso8601Show record.time) <> "]"
-      , "[" <> Text.pack record.invokerLoc.srcLocModule <> "." <> record.invokerFunc <> "]"
+      [ "[" <> time <> "]"
+      , "[" <> loc <> "]"
       , "[" <> renderLevel record.level <> "]"
       , record.message
       ]
@@ -146,13 +154,12 @@ log :: (Stack.HasCallStack) => LogLevel -> Text -> IO ()
 log level message = do
   logger <- getLogger
   time <- getCurrentTime
-  let (invokerFunc, invokerLoc) =
+  let invokerLoc =
         case Stack.getCallStack Stack.callStack of
-          (func, loc) : _ -> (Text.pack func, loc)
-          [] -> (unknownFunc, unknownLoc)
+          (_, loc) : _ -> loc
+          [] -> unknownLoc
   logger.run LogRecord{..}
  where
-  unknownFunc = "<unknown>"
   unknownLoc =
     Stack.SrcLoc
       { srcLocPackage = "<unknown>"

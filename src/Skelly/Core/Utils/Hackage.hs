@@ -301,9 +301,7 @@ mkHttpLib httpService =
   mkRangeHeader (from, upTo) = Char8.pack $ "bytes=" <> show from <> "-" <> show (upTo - 1)
 
 hackageLogger :: Hackage.LogMessage -> IO ()
-hackageLogger msg =
-  Logging.log (toLogLevel msg) $
-    "[Hackage] " <> Text.pack (Pretty.pretty msg)
+hackageLogger msg = Logging.log (toLogLevel msg) $ Text.pack (Pretty.pretty msg)
  where
   toLogLevel = \case
     Hackage.LogRootUpdated{} -> LevelDebug
