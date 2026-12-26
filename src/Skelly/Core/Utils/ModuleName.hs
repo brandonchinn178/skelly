@@ -71,11 +71,6 @@ mainModule = UnsafeModuleName "Main"
 findIn :: [FilePath] -> ModuleName -> IO (Maybe FilePath)
 findIn srcDirs modName = firstJustM findIn' srcDirs
  where
-  firstJustM :: (a -> IO (Maybe b)) -> [a] -> IO (Maybe b)
-  firstJustM f = \case
-    [] -> pure Nothing
-    x : xs -> f x >>= maybe (firstJustM f xs) (pure . Just)
-
   findIn' srcDir = do
     let modPath = srcDir </> toPath modName
     firstJustM ($ modPath) [findHs, findAnyExt]
@@ -83,9 +78,21 @@ findIn srcDirs modName = firstJustM findIn' srcDirs
     exists <- doesFileExist modPath
     if exists then pure (Just modPath) else pure Nothing
   findAnyExt modPath = do
-    files <- listDirectory (takeDirectory modPath)
+    entries <- listDirectory (takeDirectory modPath)
+    files <- filterM doesFileExist entries
     pure . listToMaybe $
       [ replaceFileName modPath f
       | f <- files
       , takeBaseName f == takeBaseName modPath
       ]
+
+  firstJustM :: (a -> IO (Maybe b)) -> [a] -> IO (Maybe b)
+  firstJustM f = \case
+    [] -> pure Nothing
+    x : xs -> f x >>= maybe (firstJustM f xs) (pure . Just)
+
+  filterM f = \case
+    [] -> pure []
+    x : xs -> do
+      p <- f x
+      (if p then (x :) else id) <$> filterM f xs
