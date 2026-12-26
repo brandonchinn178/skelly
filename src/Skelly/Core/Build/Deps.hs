@@ -17,9 +17,10 @@ import Skelly.Core.Paths qualified as Paths
 import Skelly.Core.Types.PackageId (PackageId)
 import Skelly.Core.Types.PackageId qualified as PackageId
 import Skelly.Core.Utils.ModuleName qualified as ModuleName
-import System.Directory (doesDirectoryExist)
+import System.Directory (createDirectoryIfMissing, doesDirectoryExist, renameDirectory)
 import System.FilePath (takeDirectory, (</>))
 import UnliftIO.Async (pooledForConcurrently, pooledForConcurrently_)
+import UnliftIO.Temporary (withSystemTempDirectory)
 
 data DepInfo = DepInfo
   { srcDirs :: [FilePath]
@@ -40,7 +41,8 @@ downloadDeps service pkgIds = do
                 }
 
         -- TODO: include hash of package id + PreprocessOptions (e.g. CPP options)
-        let dest = Paths.skellyCacheDir </> "packages" </> (Text.unpack . PackageId.toText) pkgId
+        let pkgIdStr = Text.unpack $ PackageId.toText pkgId
+        let dest = Paths.skellyCacheDir </> "packages" </> pkgIdStr
         let depInfo =
               DepInfo
                 { srcDirs = map (dest </>) pkgInfo.srcDirs
@@ -49,17 +51,23 @@ downloadDeps service pkgIds = do
 
         exists <- doesDirectoryExist dest
         unless exists $ do
-          Logging.debug $ "Downloading: " <> PackageId.toText pkgId
-          -- TODO: pass in dest directly instead of the parent
-          PackageIndex.downloadPackage index pkgId (takeDirectory dest)
+          withSystemTempDirectory ("downloadDeps-" <> pkgIdStr) $ \tmpdir -> do
+            Logging.debug $ "Downloading: " <> PackageId.toText pkgId
+            PackageIndex.downloadPackage index pkgId tmpdir
 
-          -- preprocess files
-          pooledForConcurrently_ pkgInfo.modules $ \modl -> do
-            mPath <- ModuleName.findIn depInfo.srcDirs modl
-            forM_ mPath $ \path ->
-              Text.readFile path
-                >>= preprocessFile preprocessOpts
-                >>= Text.writeFile path
+            let tmpSrcDirs = map ((tmpdir </> pkgIdStr) </>) pkgInfo.srcDirs
+
+            -- preprocess files
+            pooledForConcurrently_ pkgInfo.modules $ \modl -> do
+              mPath <- ModuleName.findIn tmpSrcDirs modl
+              forM_ mPath $ \path ->
+                Text.readFile path
+                  >>= preprocessFile preprocessOpts
+                  >>= Text.writeFile path
+
+            -- Move to dest only after success
+            createDirectoryIfMissing True (takeDirectory dest)
+            renameDirectory (tmpdir </> pkgIdStr) dest
 
         pure depInfo
 
