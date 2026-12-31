@@ -55,17 +55,20 @@ loadFromFile configPath =
   rootDir = takeDirectory configPath
 
 decoder :: FilePath -> KDL.DocumentDecoder ProjectConfig
-decoder rootDir = KDL.document . KDL.nodeWith "skelly" . KDL.children $ do
-  (packageFlags, dependencyOverrides) <-
-    KDL.nodeWith "build" . KDL.children $ do
-      packageFlags <-
-        KDL.nodeWith "flags" . KDL.children $
-          KDL.remainingUniqueNodesWith decodeFlag
-      dependencyOverrides <-
-        KDL.nodeWith "dependency-overrides" . KDL.children $
-          KDL.remainingUniqueNodesWith decodeDependencyOverride
-      pure (packageFlags, dependencyOverrides)
-  pure ProjectConfig{..}
+decoder rootDir = KDL.document $ decoder' <* KDL.remainingNodes @KDL.Node
+ where
+  decoder' = do
+    KDL.nodeWith "skelly" . KDL.children $ do
+      (packageFlags, dependencyOverrides) <-
+        KDL.nodeWith "build" . KDL.children $ do
+          packageFlags <-
+            KDL.nodeWith "flags" . KDL.children $
+              KDL.remainingUniqueNodesWith decodeFlag
+          dependencyOverrides <-
+            KDL.nodeWith "dependency-overrides" . KDL.children $
+              KDL.remainingUniqueNodesWith decodeDependencyOverride
+          pure (packageFlags, dependencyOverrides)
+      pure ProjectConfig{..}
 
 decodeFlag :: KDL.NodeDecoder [(Text, Bool)]
 decodeFlag = KDL.many . KDL.argWith $ parseFlag <$> KDL.text
