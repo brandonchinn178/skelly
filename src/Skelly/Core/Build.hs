@@ -25,6 +25,8 @@ module Skelly.Core.Build (
 import Data.Map.Strict qualified as Map
 import Data.Text (Text)
 import Data.Text qualified as Text
+import Data.Text.IO qualified as Text
+import Data.Version qualified as Version
 import Skelly.Core.Build.Deps (DepInfo (..), downloadDeps)
 import Skelly.Core.Build.Setup (ExeSrcPaths (..), SrcPaths (..), setupSrcDir)
 import Skelly.Core.CompilerEnv (CompilerEnv)
@@ -40,10 +42,12 @@ import Skelly.Core.Paths qualified as Paths
 import Skelly.Core.ProjectConfig (ProjectConfig)
 import Skelly.Core.ProjectConfig qualified as ProjectConfig
 import Skelly.Core.Service (IsService (..), loadService)
+import Skelly.Core.Types.PackageId (PackageId (..))
 import System.Exit (ExitCode (..), exitWith)
-import System.FilePath ((</>))
+import System.FilePath (takeDirectory, (</>))
 import System.Process qualified as Process
-import UnliftIO.Async (concurrently, pooledForConcurrently_)
+import UnliftIO.Async (pooledForConcurrently_)
+import UnliftIO.Async qualified as Async
 import UnliftIO.Directory (createDirectoryIfMissing)
 import UnliftIO.Temporary (withSystemTempDirectory)
 
@@ -115,16 +119,19 @@ run service _ = do
   let distSrcDir = distDir </> "src"
   createDirectoryIfMissing True distSrcDir
 
-  (depInfos, srcPaths) <-
-    concurrently
-      (downloadDeps service lockFile.allDeps)
-      (setupSrcDir distSrcDir service.packageConfig)
+  (depInfos, srcPaths, cppMacrosFile) <-
+    Async.runConc $
+      pure (,,)
+        <*> Async.conc (downloadDeps service lockFile.allDeps)
+        <*> Async.conc (setupSrcDir distSrcDir service.packageConfig)
+        <*> Async.conc (setupMacros distDir lockFile.allDeps)
 
   let includeArgs =
         concat
           [ ["-i" <> dir | dir <- concatMap (.srcDirs) depInfos]
           , ["-I" <> dir | dir <- concatMap (.includeDirs) depInfos]
           , ["-i" <> distSrcDir]
+          , ["-optP-include", "-optP" <> cppMacrosFile]
           ]
 
   -- batch build all targets
@@ -156,6 +163,37 @@ run service _ = do
     Paths.packageDistDir
       service.projectConfig.rootDir
       service.compilerEnv.ghcVersion
+
+{----- Macros -----}
+
+setupMacros :: FilePath -> [PackageId] -> IO FilePath
+setupMacros distDir packageIds = do
+  createDirectoryIfMissing True (takeDirectory dest)
+  Text.writeFile dest macroFile
+  pure dest
+ where
+  dest = distDir </> "gen" </> "cpp_macros.h"
+  macroFile =
+    Text.unlines . concat $
+      [ [ "#ifndef " <> macroName
+        , "#define " <> macroName <> "(major1,major2,minor) (" <> expr <> ")"
+        , "#endif"
+        ]
+      | pkgId <- packageIds
+      , let macroName = "MIN_VERSION_" <> Text.replace "-" "_" pkgId.name
+      , let (major1, major2, minor) =
+              case Version.versionBranch pkgId.version <> repeat 0 of
+                a : b : c : _ -> (a, b, c)
+                _ -> error "Got finite list after calling `repeat`"
+      , let expr =
+              opS "major1" "<" major1
+                `orS` (opS "major1" "==" major1 `andS` opS "major2" "<" major2)
+                `orS` (opS "major1" "==" major1 `andS` opS "major2" "==" major2 `andS` opS "minor" "<=" minor)
+      ]
+
+  orS a b = a <> " || " <> b
+  andS a b = a <> " && " <> b
+  opS l op r = "(" <> l <> ") " <> op <> " " <> Text.show r
 
 {----- GHC -----}
 
