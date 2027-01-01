@@ -9,6 +9,7 @@ module Skelly.Core.Utils.Process (
   setCwd,
   withExitCode,
   withStdout,
+  withStderr,
   onStdoutLines,
   onStderrLines,
   run,
@@ -90,6 +91,16 @@ withStdout proc =
         a <- proc.callback inH outH errH ph
         Just stdout <- traverse Text.hGetContents outH
         pure (a, stdout)
+    }
+
+withStderr :: Process a -> Process (a, Text)
+withStderr proc =
+  proc
+    { cp = proc.cp{std_err = CreatePipe}
+    , callback = \inH outH errH ph -> do
+        a <- proc.callback inH outH errH ph
+        Just stderr <- traverse Text.hGetContents errH
+        pure (a, stderr)
     }
 
 onStdoutLines :: (Text -> IO ()) -> Process a -> Process a

@@ -10,7 +10,13 @@ module Skelly.Core.Utils.Cabal (
   -- * Package info
   PackageInfo (..),
   FlagAssignment,
+  BuildType (..),
   parseCabalFile,
+
+  -- * .buildinfo files
+  HookedBuildInfo,
+  parseHookedBuildInfo,
+  mergeHookedBuildInfo,
 
   -- * Package names
   Cabal.PackageIdentifier (..),
@@ -24,7 +30,9 @@ module Skelly.Core.Utils.Cabal (
   toCabalVersion,
 ) where
 
+import Data.Bifunctor (first)
 import Data.ByteString (ByteString)
+import Data.ByteString qualified as ByteString
 import Data.ByteString.Lazy qualified as Lazy (ByteString)
 import Data.List.NonEmpty qualified as NonEmpty
 import Data.Map (Map)
@@ -32,6 +40,7 @@ import Data.Map qualified as Map
 import Data.Maybe (fromMaybe, listToMaybe, mapMaybe, maybeToList)
 import Data.Text (Text)
 import Data.Text qualified as Text
+import Data.Text.Encoding qualified as Text
 import Data.Version qualified as Version
 import Distribution.Client.IndexUtils qualified as Cabal
 import Distribution.Compiler qualified as Cabal
@@ -39,13 +48,16 @@ import Distribution.ModuleName qualified as Cabal
 import Distribution.PackageDescription qualified as Cabal
 import Distribution.PackageDescription.Configuration qualified as Cabal
 import Distribution.PackageDescription.Parsec qualified as Cabal
+import Distribution.PackageDescription.PrettyPrint qualified as Cabal
 import Distribution.Parsec.Error qualified as Cabal
 import Distribution.Pretty qualified as Cabal
 import Distribution.System qualified as Cabal
+import Distribution.Types.BuildType (BuildType (..))
 import Distribution.Types.ComponentRequestedSpec qualified as Cabal
 import Distribution.Types.Version qualified as Cabal
 import Distribution.Types.VersionRange qualified as Cabal
 import Distribution.Utils.Path qualified as Cabal
+import Skelly.Core.Logging qualified as Logging
 import Skelly.Core.Types.PackageId (PackageId (..))
 import Skelly.Core.Types.PackageId qualified as PackageId
 import Skelly.Core.Types.Version (
@@ -55,7 +67,8 @@ import Skelly.Core.Types.Version (
   makeVersion,
  )
 import Skelly.Core.Utils.ModuleName (ModuleName (..))
-import UnliftIO.Exception (Exception (..))
+import System.FilePath (takeFileName)
+import UnliftIO.Exception (Exception (..), fromEitherM, throwIO)
 
 -- | Get the preferred versions for the given package
 -- in the given 'preferred-versions' file.
@@ -71,11 +84,14 @@ parsePreferredVersions package =
           Just $ fromCabalVersionRange range
     _ -> Nothing
 
+{----- PackageInfo -----}
+
 data PackageInfo = PackageInfo
   { srcDirs :: [FilePath]
   , includeDirs :: [FilePath]
   , modules :: [ModuleName]
   , dependencies :: Map Text VersionRange
+  , buildType :: BuildType
   , defaultExtensions :: [Text]
   }
   deriving (Show)
@@ -84,21 +100,13 @@ type FlagAssignment = [(Text, Bool)]
 
 parseCabalFile :: FlagAssignment -> PackageId -> ByteString -> Either BadCabalFile PackageInfo
 parseCabalFile flags packageId input = do
-  -- ignore warnings for now
-  let (_warnings, result) = Cabal.runParseResult $ Cabal.parseGenericPackageDescription input
-
+  pd <- parseCabalFile' packageId input
   pkg <-
-    case result of
-      Right pd ->
-        case resolveConditions pd of
-          Right (pkg, _) -> pure pkg
-          Left _ ->
-            -- TODO
-            error $ "Could not resolve conditions: " ++ show pd
-      Left (_cabalVersion, errors) ->
-        Left . BadCabalFile packageId $
-          Text.unlines . map renderPError . NonEmpty.toList $
-            errors
+    case resolveConditions pd of
+      Right (pkg, _) -> pure pkg
+      Left _ ->
+        -- TODO
+        error $ "Could not resolve conditions: " ++ show pd
   let lib = fromMaybe Cabal.emptyLibrary (Cabal.library pkg)
 
   pure
@@ -111,6 +119,7 @@ parseCabalFile flags packageId input = do
             [ (fromPackageName name, fromCabalVersionRange range)
             | Cabal.Dependency name range _ <- lib.libBuildInfo.targetBuildDepends
             ]
+      , buildType = Cabal.buildType pkg
       , defaultExtensions =
           concat
             [ map (Text.pack . Cabal.prettyShow) lib.libBuildInfo.defaultExtensions
@@ -118,8 +127,6 @@ parseCabalFile flags packageId input = do
             ]
       }
  where
-  renderPError = Text.pack . Cabal.showPError (Text.unpack $ PackageId.toText packageId)
-
   resolveConditions =
     Cabal.finalizePD
       flagAssignment
@@ -151,6 +158,17 @@ parseCabalFile flags packageId input = do
       , compilerInfoExtensions = Nothing
       }
 
+parseCabalFile' :: PackageId -> ByteString -> Either BadCabalFile Cabal.GenericPackageDescription
+parseCabalFile' pkgId input = do
+  let (_warnings, result) = Cabal.runParseResult $ Cabal.parseGenericPackageDescription input
+  first toError result
+ where
+  toError (_cabalVersion, errors) =
+    BadCabalFile pkgId $
+      Text.unlines . map renderPError . NonEmpty.toList $
+        errors
+  renderPError = Text.pack . Cabal.showPError (Text.unpack $ PackageId.toText pkgId)
+
 data BadCabalFile = BadCabalFile PackageId Text
   deriving (Show)
 instance Exception BadCabalFile where
@@ -159,6 +177,50 @@ instance Exception BadCabalFile where
       [ "Could not parse cabal file for " <> PackageId.toText pkgId <> ":"
       , msg
       ]
+
+{----- .buildinfo -----}
+
+newtype HookedBuildInfo = HookedBuildInfo Cabal.HookedBuildInfo
+
+parseHookedBuildInfo :: FilePath -> IO HookedBuildInfo
+parseHookedBuildInfo fp = do
+  input <- ByteString.readFile fp
+  let (_warnings, result) = Cabal.runParseResult $ Cabal.parseHookedBuildInfo input
+  case result of
+    Left e -> do
+      Logging.debug $ "Parse error for " <> Text.pack fp <> ": " <> Text.show e
+      throwIO $ BadHookedBuildInfoFile fp (Text.decodeUtf8 input)
+    Right info -> pure $ HookedBuildInfo info
+
+mergeHookedBuildInfo :: PackageId -> FilePath -> HookedBuildInfo -> IO ()
+mergeHookedBuildInfo pkgId cabalFile (HookedBuildInfo info) = do
+  pd <- fromEitherM $ parseCabalFile' pkgId <$> ByteString.readFile cabalFile
+  let pd' = splice info pd
+  writeFile cabalFile (Cabal.showGenericPackageDescription pd')
+ where
+  splice (mLibInfo, exeInfos) pd =
+    pd
+      { Cabal.condLibrary = maybe id (\lib -> onRoot (addLibInfo lib)) mLibInfo <$> pd.condLibrary
+      , Cabal.condExecutables =
+          [ (exeName, maybe id (\bi -> onRoot (addExeInfo bi)) mExeInfo tree)
+          | (exeName, tree) <- pd.condExecutables
+          , let mExeInfo = lookup exeName exeInfos
+          ]
+      }
+  onRoot f tree = tree{Cabal.condTreeData = f tree.condTreeData}
+  addLibInfo i lib = lib{Cabal.libBuildInfo = lib.libBuildInfo <> i}
+  addExeInfo i exe = exe{Cabal.buildInfo = exe.buildInfo <> i}
+
+data BadHookedBuildInfoFile = BadHookedBuildInfoFile FilePath Text
+  deriving (Show)
+instance Exception BadHookedBuildInfoFile where
+  displayException (BadHookedBuildInfoFile fp contents) =
+    unlines
+      [ "Could not parse " <> takeFileName fp <> ":"
+      , Text.unpack contents
+      ]
+
+{----- Versions -----}
 
 fromCabalVersion :: Cabal.Version -> Version
 fromCabalVersion = makeVersion . Cabal.versionNumbers
@@ -175,6 +237,8 @@ fromCabalVersionRange =
     (VersionWithOp VERSION_LT . fromCabalVersion)
     VersionRangeOr
     VersionRangeAnd
+
+{----- Names -----}
 
 fromPackageName :: Cabal.PackageName -> Text
 fromPackageName = Text.pack . Cabal.unPackageName

@@ -39,7 +39,7 @@ findConfig configName = do
   findM doesFileExist paths >>= \case
     Nothing -> throwIO $ MissingConfig configName paths
     Just fp -> do
-      Logging.debug . Text.pack $ "Found " <> configName <> " at: " <> fp
+      Logging.info . Text.pack $ "Found " <> configName <> " at: " <> fp
       pure fp
  where
   getConfigPaths dir =
