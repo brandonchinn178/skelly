@@ -20,9 +20,10 @@ import Data.Map qualified as Map
 import Data.Set (Set)
 import Data.Set qualified as Set
 import Data.Text qualified as Text
+import GHC.Records (HasField (..))
 import Skelly.Core.Error (SkellyError (..))
 import Skelly.Core.Service (IsService (..))
-import Skelly.Core.Types.PackageId (PackageName)
+import Skelly.Core.Types.PackageId (PackageId (..), PackageName)
 import Skelly.Core.Types.PackageId qualified as PackageId
 import Skelly.Core.Types.Version (Version, makeVersion, parseVersion, renderVersion)
 import System.Directory (canonicalizePath, doesFileExist, findExecutables)
@@ -38,6 +39,11 @@ data CompilerEnv = CompilerEnv
   , ghcPkgList :: Map PackageName Version
   , pseudoPackages :: Set PackageName
   }
+
+instance HasField "ghcPkgListIds" CompilerEnv [PackageId] where
+  getField compilerEnv =
+    map (\(name, version) -> PackageId{..}) $
+      Map.toList compilerEnv.ghcPkgList
 
 -- | Load the environment for the given version of GHC.
 load :: Version -> IO CompilerEnv

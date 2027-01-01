@@ -23,6 +23,7 @@ module Skelly.Core.Build (
 ) where
 
 import Data.Map.Strict qualified as Map
+import Data.Set qualified as Set
 import Data.Text (Text)
 import Data.Text qualified as Text
 import Data.Text.IO qualified as Text
@@ -119,18 +120,22 @@ run service _ = do
   let distSrcDir = distDir </> "src"
   createDirectoryIfMissing True distSrcDir
 
+  let installedDeps = Set.fromList service.compilerEnv.ghcPkgListIds
+  let newDeps = Set.toList $ Set.fromList lockFile.allDeps Set.\\ installedDeps
+
   (depInfos, srcPaths, cppMacrosFile) <-
     Async.runConc $
       pure (,,)
-        <*> Async.conc (downloadDeps service lockFile.allDeps)
+        <*> Async.conc (downloadDeps service newDeps)
         <*> Async.conc (setupSrcDir distSrcDir service.packageConfig)
-        <*> Async.conc (setupMacros distDir lockFile.allDeps)
+        <*> Async.conc (setupMacros distDir newDeps)
 
   let includeArgs =
         concat
           [ ["-i" <> dir | dir <- concatMap (.srcDirs) depInfos]
           , ["-I" <> dir | dir <- concatMap (.includeDirs) depInfos]
           , ["-i" <> distSrcDir]
+          , ["-package=" <> Text.unpack pkgId.name | pkgId <- Set.toList installedDeps]
           , ["-optP-include", "-optP" <> cppMacrosFile]
           ]
 

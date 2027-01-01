@@ -40,8 +40,6 @@ downloadDeps ::
 downloadDeps service pkgIds = do
   PackageIndex.withPackageIndex service.pkgIndex $ \index ->
     PackageIndex.withIndexCursor index $ \cursor ->
-      -- TODO: don't download built-in packages like base, text, etc. use already precompiled versions
-      -- download package files
       pooledForConcurrently pkgIds $ \pkgId -> do
         pkgInfo <- PackageIndex.getPackageInfo cursor [] pkgId
         let preprocessOpts =
