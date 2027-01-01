@@ -48,7 +48,7 @@ import Skelly.Core.Types.Version (renderVersion)
 import System.Exit (ExitCode (..), exitWith)
 import System.FilePath (takeDirectory, (</>))
 import System.Process qualified as Process
-import UnliftIO.Async (pooledForConcurrently_)
+import UnliftIO.Async (pooledForConcurrentlyN_)
 import UnliftIO.Async qualified as Async
 import UnliftIO.Directory (createDirectoryIfMissing)
 import UnliftIO.Temporary (withSystemTempDirectory)
@@ -157,7 +157,7 @@ run service _ = do
 
   -- build binaries
   createDirectoryIfMissing True $ distDir </> "bin"
-  pooledForConcurrently_ (Map.toList srcPaths.bins) $ \(binName, binPaths) -> do
+  pooledForConcurrentlyN_ 10 (Map.toList srcPaths.bins) $ \(binName, binPaths) -> do
     ghcBuild service . concat $
       [ includeArgs
       , [binPaths.mainFile]

@@ -22,7 +22,7 @@ import Skelly.Core.Types.PackageId qualified as PackageId
 import Skelly.Core.Utils.ModuleName qualified as ModuleName
 import System.Directory (createDirectoryIfMissing, doesDirectoryExist, renameDirectory)
 import System.FilePath (takeDirectory, (</>))
-import UnliftIO.Async (pooledForConcurrently, pooledForConcurrently_)
+import UnliftIO.Async (pooledForConcurrentlyN, pooledForConcurrentlyN_)
 import UnliftIO.Temporary (withSystemTempDirectory)
 
 data DepInfo = DepInfo
@@ -40,7 +40,7 @@ downloadDeps ::
 downloadDeps service pkgIds = do
   PackageIndex.withPackageIndex service.pkgIndex $ \index ->
     PackageIndex.withIndexCursor index $ \cursor ->
-      pooledForConcurrently pkgIds $ \pkgId -> do
+      pooledForConcurrentlyN 10 pkgIds $ \pkgId -> do
         pkgInfo <- PackageIndex.getPackageInfo cursor [] pkgId
         let preprocessOpts =
               PreprocessOptions
@@ -66,7 +66,7 @@ downloadDeps service pkgIds = do
             let tmpSrcDirs = map ((tmpdir </> pkgIdStr) </>) pkgInfo.srcDirs
 
             -- preprocess files
-            pooledForConcurrently_ pkgInfo.modules $ \modl -> do
+            pooledForConcurrentlyN_ 10 pkgInfo.modules $ \modl -> do
               mPath <- ModuleName.findIn tmpSrcDirs modl
               forM_ mPath $ \path ->
                 Text.readFile path
