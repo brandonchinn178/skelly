@@ -1,14 +1,19 @@
 {-# LANGUAGE ExistentialQuantification #-}
 {-# LANGUAGE LambdaCase #-}
 {-# LANGUAGE OverloadedStrings #-}
+{-# LANGUAGE PatternSynonyms #-}
+{-# LANGUAGE ViewPatterns #-}
 
 module Skelly.Core.Error (
   -- * Internal errors
   SkellyInternalError (..),
   internalError,
+
+  -- * Exc helper
+  pattern Exc,
 ) where
 
-import Control.Exception (Exception (..))
+import Control.Exception (Exception (..), SomeException)
 import Data.Text (Text)
 import Data.Text qualified as Text
 import UnliftIO.Exception (impureThrow)
@@ -26,3 +31,8 @@ instance Exception SkellyInternalError where
 
 internalError :: Text -> a
 internalError = impureThrow . SkellyInternalError
+
+pattern Exc :: (Exception e) => e -> SomeException
+pattern Exc e <- (fromException -> Just e)
+  where
+    Exc e = toException e

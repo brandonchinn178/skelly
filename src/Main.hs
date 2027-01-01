@@ -1,8 +1,14 @@
 {-# LANGUAGE DataKinds #-}
 {-# LANGUAGE NamedFieldPuns #-}
+{-# LANGUAGE OverloadedStrings #-}
+{-# LANGUAGE PatternSynonyms #-}
 
 module Main where
 
+import Control.Exception (SomeException)
+import Control.Monad (when)
+import Data.Text qualified as Text
+import Data.Text.IO qualified as Text
 import Skelly.CLI.Command
 import Skelly.CLI.CommandAdd
 import Skelly.CLI.CommandBase
@@ -11,11 +17,13 @@ import Skelly.CLI.CommandClean
 import Skelly.CLI.CommandLock
 import Skelly.CLI.CommandRun
 import Skelly.CLI.CommandTest
+import Skelly.Core.Error (pattern Exc)
 import Skelly.Core.Logging qualified as Logging
 import Skelly.Core.Service (loadServiceIO)
-import System.Exit (exitFailure)
-import System.IO (hPutStrLn, stderr)
-import UnliftIO.Exception (SomeException (..), catch, displayException)
+import Skelly.Core.Utils.Term qualified as Term
+import System.Exit (ExitCode, exitFailure)
+import System.IO qualified as IO
+import UnliftIO.Exception (catchAny, displayException)
 
 commandMain :: CommandSpec '[]
 commandMain =
@@ -41,7 +49,14 @@ main = do
   Logging.init logOptions
 
   service <- loadServiceIO cmdParsedOptions
-  cmdAction service `catch` \(SomeException e) -> do
-    -- unwrap SomeException to avoid outputting backtrace
-    hPutStrLn stderr (displayException e)
+  cmdAction service `catchAny` \e -> do
+    when (shouldShowError e) $ do
+      Text.hPutStrLn IO.stderr $
+        "\n" <> Term.red (Text.pack (displayException e))
+
     exitFailure
+
+shouldShowError :: SomeException -> Bool
+shouldShowError = \case
+  Exc (_ :: ExitCode) -> False
+  _ -> True
