@@ -59,13 +59,7 @@ instance
     CompilerEnv.Service compilerEnv <- loadService
 
     solverService <- loadService
-    let solveDeps = Solver.run solverService solverEnv
-        solverEnv =
-          Solver.Env
-            { compilerEnv = compilerEnv
-            , packageFlags = projectConfig.packageFlags
-            , dependencyOverrides = projectConfig.dependencyOverrides
-            }
+    let solveDeps = Solver.run solverService
 
     pure Service{..}
 

@@ -1,5 +1,6 @@
 {-# LANGUAGE OverloadedRecordDot #-}
 {-# LANGUAGE OverloadedStrings #-}
+{-# LANGUAGE RecordWildCards #-}
 {-# LANGUAGE TypeFamilies #-}
 {-# LANGUAGE UndecidableInstances #-}
 {-# LANGUAGE NoFieldSelectors #-}
@@ -10,7 +11,6 @@ This module uses pubgrub-hs to run dependency resolution.
 -}
 module Skelly.Core.Solver (
   Service (..),
-  Env (..),
   SolvedPackage (..),
   run,
   PackageDeps,
@@ -47,7 +47,8 @@ import Skelly.Core.Error (
  )
 import Skelly.Core.PackageIndex qualified as PackageIndex
 import Skelly.Core.PackageIndex.Interface (PackageVersionInfo (preferredVersionRange))
-import Skelly.Core.ProjectConfig (DependencyOverrides, PackageFlags)
+import Skelly.Core.ProjectConfig (ProjectConfig)
+import Skelly.Core.ProjectConfig qualified as ProjectConfig
 import Skelly.Core.Service (IsService (..), loadService)
 import Skelly.Core.Types.PackageId (
   PackageId (..),
@@ -66,7 +67,9 @@ import UnliftIO.Exception (throwIO)
 type PackageDeps = Map PackageName VersionRange
 
 data Service = Service
-  { withCursor :: forall a. (PackageIndex.PackageIndexCursor -> IO a) -> IO a
+  { projectConfig :: ProjectConfig
+  , compilerEnv :: CompilerEnv
+  , withCursor :: forall a. (PackageIndex.PackageIndexCursor -> IO a) -> IO a
   , getPackageDeps :: PackageIndex.PackageIndexCursor -> FlagAssignment -> PackageId -> IO PackageDeps
   , getPackageVersionInfo :: PackageIndex.PackageIndexCursor -> PackageName -> IO PackageIndex.PackageVersionInfo
   }
@@ -76,19 +79,16 @@ instance
   IsService opts Service
   where
   initService = do
-    pkgIndexService <- loadService
-    pure
-      Service
-        { withCursor = PackageIndex.withCursor pkgIndexService
-        , getPackageDeps = \flags cursor -> fmap (.dependencies) . PackageIndex.getPackageInfo flags cursor
-        , getPackageVersionInfo = PackageIndex.getPackageVersionInfo
-        }
+    ProjectConfig.Service projectConfig <- loadService
+    CompilerEnv.Service compilerEnv <- loadService
 
-data Env = Env
-  { compilerEnv :: CompilerEnv -- TODO: lock file should be for all supported GHC versions
-  , packageFlags :: PackageFlags
-  , dependencyOverrides :: DependencyOverrides
-  }
+    pkgIndexService <- loadService
+    let withCursor :: (PackageIndex.PackageIndexCursor -> IO a) -> IO a
+        withCursor = PackageIndex.withCursor pkgIndexService
+        getPackageDeps = \flags cursor -> fmap (.dependencies) . PackageIndex.getPackageInfo flags cursor
+        getPackageVersionInfo = PackageIndex.getPackageVersionInfo
+
+    pure Service{..}
 
 data SolvedPackage = SolvedPackage
   { id :: PackageId
@@ -98,19 +98,18 @@ data SolvedPackage = SolvedPackage
 
 -- | Get the list of transitive dependencies in reverse topological order, where
 -- a package appears after all packages it depends on.
-run :: Service -> Env -> PackageDeps -> IO [SolvedPackage]
-run service env initialDeps =
-  withCursor $ \cursor -> run' service env cursor initialDeps
+run :: Service -> PackageDeps -> IO [SolvedPackage]
+run service initialDeps =
+  withCursor $ \cursor -> run' service cursor initialDeps
  where
   Service{withCursor} = service
 
 run' ::
   Service ->
-  Env ->
   PackageIndex.PackageIndexCursor ->
   PackageDeps ->
   IO [SolvedPackage]
-run' service env cursor initialDeps = do
+run' service cursor initialDeps = do
   inputs <- mapM toIncompat $ Map.toList initialDeps
   packageVersions <-
     PubGrub.solve logger provider inputs >>= \case
@@ -119,11 +118,11 @@ run' service env cursor initialDeps = do
       Left e -> internalError $ "Solver got unexpected error: " <> Text.show e
   topologicalSort <$> mapM toSolvedPackage (Map.toList packageVersions)
  where
-  getPackageDeps = makeGetPackageDeps service env cursor
+  getPackageDeps = makeGetPackageDeps service cursor
   getPackageVersions = makeGetPackageVersions service cursor
 
   logger = makePubgrubLogger service
-  provider = makePubgrubProvider env getPackageDeps getPackageVersions
+  provider = makePubgrubProvider service getPackageDeps getPackageVersions
 
   toIncompat (package, range) = do
     allVersions <- getPackageVersions package
@@ -228,16 +227,16 @@ data SolverFact
 
 type GetPackageDeps = PackageName -> Version -> IO PackageDeps
 
-makeGetPackageDeps :: Service -> Env -> PackageIndex.PackageIndexCursor -> GetPackageDeps
-makeGetPackageDeps service env cursor = getPackageDeps
+makeGetPackageDeps :: Service -> PackageIndex.PackageIndexCursor -> GetPackageDeps
+makeGetPackageDeps service cursor = getPackageDeps
  where
   getPackageDeps package version = do
-    let flags = Map.findWithDefault [] package env.packageFlags
+    let flags = Map.findWithDefault [] package service.projectConfig.packageFlags
     deps <- service.getPackageDeps cursor flags (PackageId package version)
     pure . withOverrides package $ deps
 
   withOverrides package =
-    case Map.lookup package env.dependencyOverrides of
+    case Map.lookup package service.projectConfig.dependencyOverrides of
       Just overrides -> Map.union overrides
       Nothing -> id
 
@@ -256,14 +255,14 @@ makeGetPackageVersions service cursor = getPackageVersions
         }
 
 makePubgrubProvider ::
-  Env ->
+  Service ->
   GetPackageDeps ->
   GetPackageVersions ->
   PubGrub.Provider PackageName IO
-makePubgrubProvider env getPackageDeps getPackageVersions =
+makePubgrubProvider service getPackageDeps getPackageVersions =
   PubGrub.Provider $ \package vs -> do
     let preferredVersionRange = fromMaybe IntervalSet.empty vs.preferredVersionRange
-    case pickVersion env.compilerEnv package preferredVersionRange vs.versions of
+    case pickVersion service.compilerEnv package preferredVersionRange vs.versions of
       Nothing -> pure (Nothing, [PubGrub.noValues package vs])
       Just version -> do
         incompats <- mkIncompats package version
@@ -287,7 +286,7 @@ makePubgrubProvider env getPackageDeps getPackageVersions =
       | (dep, (depRange, depVersionSet)) <- Map.toList deps
       ]
 
-  filterPseudoPackages = flip (Set.foldr Map.delete) env.compilerEnv.pseudoPackages
+  filterPseudoPackages = flip (Set.foldr Map.delete) service.compilerEnv.pseudoPackages
 
 -- https://github.com/tweag/pubgrub-hs/issues/8
 type LogAction m a = forall x. (Monoid x) => x
