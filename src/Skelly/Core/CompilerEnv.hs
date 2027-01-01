@@ -26,10 +26,10 @@ import Skelly.Core.Service (IsService (..))
 import Skelly.Core.Types.PackageId (PackageId (..), PackageName)
 import Skelly.Core.Types.PackageId qualified as PackageId
 import Skelly.Core.Types.Version (Version, makeVersion, parseVersion, renderVersion)
+import Skelly.Core.Utils.Process qualified as Process
 import System.Directory (canonicalizePath, doesFileExist, findExecutables)
 import System.FilePath (takeDirectory, (</>))
 import System.IO.Unsafe (unsafeInterleaveIO)
-import System.Process (readProcess)
 import UnliftIO.Exception (Exception (..), throwIO, tryAny)
 
 data CompilerEnv = CompilerEnv
@@ -100,9 +100,9 @@ load ghcVersion = do
       ]
 
   readLines cmd args =
-    tryAny (readProcess cmd args "") >>= \case
+    tryAny (Process.run . Process.withStdout $ Process.new cmd args) >>= \case
       Left _ -> pure []
-      Right s -> pure . Text.lines . Text.pack $ s
+      Right ((), s) -> pure $ Text.lines s
 
   findM f = \case
     [] -> pure Nothing

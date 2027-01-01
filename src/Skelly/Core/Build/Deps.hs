@@ -65,7 +65,7 @@ downloadDeps service pkgIds = do
 
             let tmpSrcDirs = map ((tmpdir </> pkgIdStr) </>) pkgInfo.srcDirs
 
-            -- preprocess files
+            -- Pre-process files
             pooledForConcurrentlyN_ 10 pkgInfo.modules $ \modl -> do
               mPath <- ModuleName.findIn tmpSrcDirs modl
               forM_ mPath $ \path ->

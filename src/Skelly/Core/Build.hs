@@ -45,9 +45,9 @@ import Skelly.Core.ProjectConfig qualified as ProjectConfig
 import Skelly.Core.Service (IsService (..), loadService)
 import Skelly.Core.Types.PackageId (PackageId (..))
 import Skelly.Core.Types.Version (renderVersion)
+import Skelly.Core.Utils.Process qualified as Process
 import System.Exit (ExitCode (..), exitWith)
 import System.FilePath (takeDirectory, (</>))
-import System.Process qualified as Process
 import UnliftIO.Async (pooledForConcurrentlyN_)
 import UnliftIO.Async qualified as Async
 import UnliftIO.Directory (createDirectoryIfMissing)
@@ -131,7 +131,7 @@ run service _ = do
         <*> Async.conc (setupSrcDir distSrcDir service.packageConfig)
         <*> Async.conc (setupMacros distDir lockFile.allDeps)
 
-  let includeArgs =
+  let commonArgs =
         concat
           [ ["-i" <> dir | dir <- concatMap (.srcDirs) depInfos]
           , ["-I" <> dir | dir <- concatMap (.includeDirs) depInfos]
@@ -142,24 +142,24 @@ run service _ = do
           , ["-optP-include", "-optP" <> cppMacrosFile]
           ]
 
-  -- batch build all targets
+  -- Batch build all targets
   --
   -- TODO: Implement --libs/--bins/--tests. The GHC command should only specify
   --       the modules for the specified targets. e.g. if only --bins is
   --       specified, the lib files should referenced with -i, but only Main.hs
   --       should be explicitly built
   ghcBuild service . concat $
-    [ includeArgs
+    [ commonArgs
     , concat $ Map.elems srcPaths.libs
     , concatMap (.moduleFiles) $ Map.elems srcPaths.bins
     , concatMap (.moduleFiles) $ Map.elems srcPaths.tests
     ]
 
-  -- build binaries
+  -- Build binaries
   createDirectoryIfMissing True $ distDir </> "bin"
   pooledForConcurrentlyN_ 10 (Map.toList srcPaths.bins) $ \(binName, binPaths) -> do
     ghcBuild service . concat $
-      [ includeArgs
+      [ commonArgs
       , [binPaths.mainFile]
       , ["-o", distDir </> "bin" </> Text.unpack binName]
       ]
@@ -224,15 +224,14 @@ ghcBuild service args0 = withSystemTempDirectory "skelly-ghc" $ \tmpdir -> do
   let argFile = tmpdir </> "ghc-args"
   writeFile argFile (unlines args)
 
-  let ghcProc =
-        (Process.proc service.compilerEnv.ghcPath ["@" <> argFile])
-          { Process.delegate_ctlc = True
-          , Process.cwd = Just service.projectConfig.rootDir
-          }
-  Process.withCreateProcess ghcProc $ \_ _ _ h ->
-    Process.waitForProcess h >>= \case
-      ExitSuccess -> pure ()
-      code@(ExitFailure _) -> exitWith code
+  ((), code) <-
+    Process.run
+      . Process.withExitCode
+      . Process.setCwd service.projectConfig.rootDir
+      $ Process.new service.compilerEnv.ghcPath ["@" <> argFile]
+  case code of
+    ExitSuccess -> pure ()
+    ExitFailure _ -> exitWith code
  where
   loadArgs = do
     logger <- Logging.getLogger
