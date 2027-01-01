@@ -44,6 +44,7 @@ import Skelly.Core.ProjectConfig (ProjectConfig)
 import Skelly.Core.ProjectConfig qualified as ProjectConfig
 import Skelly.Core.Service (IsService (..), loadService)
 import Skelly.Core.Types.PackageId (PackageId (..))
+import Skelly.Core.Types.Version (renderVersion)
 import System.Exit (ExitCode (..), exitWith)
 import System.FilePath (takeDirectory, (</>))
 import System.Process qualified as Process
@@ -128,14 +129,16 @@ run service _ = do
       pure (,,)
         <*> Async.conc (downloadDeps service newDeps)
         <*> Async.conc (setupSrcDir distSrcDir service.packageConfig)
-        <*> Async.conc (setupMacros distDir newDeps)
+        <*> Async.conc (setupMacros distDir lockFile.allDeps)
 
   let includeArgs =
         concat
           [ ["-i" <> dir | dir <- concatMap (.srcDirs) depInfos]
           , ["-I" <> dir | dir <- concatMap (.includeDirs) depInfos]
           , ["-i" <> distSrcDir]
+          , ["-hide-all-packages"]
           , ["-package=" <> Text.unpack pkgId.name | pkgId <- Set.toList installedDeps]
+          , ["-fno-version-macros"]
           , ["-optP-include", "-optP" <> cppMacrosFile]
           ]
 
@@ -174,18 +177,22 @@ run service _ = do
 setupMacros :: FilePath -> [PackageId] -> IO FilePath
 setupMacros distDir packageIds = do
   createDirectoryIfMissing True (takeDirectory dest)
-  Text.writeFile dest macroFile
+  Text.writeFile dest macros
   pure dest
  where
   dest = distDir </> "gen" </> "cpp_macros.h"
-  macroFile =
-    Text.unlines . concat $
-      [ [ "#ifndef " <> macroName
-        , "#define " <> macroName <> "(major1,major2,minor) (" <> expr <> ")"
-        , "#endif"
-        ]
+  macros =
+    Text.concat
+      [ Text.concat
+          [ defMacro ("VERSION_" <> pkgName) "" $
+              Text.show (renderVersion pkgId.version)
+          , defMacro
+              ("MIN_VERSION_" <> pkgName)
+              "(major1,major2,minor)"
+              ("(" <> expr <> ")")
+          ]
       | pkgId <- packageIds
-      , let macroName = "MIN_VERSION_" <> Text.replace "-" "_" pkgId.name
+      , let pkgName = Text.replace "-" "_" pkgId.name
       , let (major1, major2, minor) =
               case Version.versionBranch pkgId.version <> repeat 0 of
                 a : b : c : _ -> (a, b, c)
@@ -196,6 +203,12 @@ setupMacros distDir packageIds = do
                 `orS` (opS "major1" "==" major1 `andS` opS "major2" "==" major2 `andS` opS "minor" "<=" minor)
       ]
 
+  defMacro name args body =
+    Text.unlines
+      [ "#ifndef " <> name
+      , "#define " <> name <> args <> " " <> body
+      , "#endif"
+      ]
   orS a b = a <> " || " <> b
   andS a b = a <> " && " <> b
   opS l op r = "(" <> l <> ") " <> op <> " " <> Text.show r

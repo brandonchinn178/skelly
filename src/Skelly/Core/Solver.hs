@@ -262,6 +262,7 @@ makePubgrubProvider ::
 makePubgrubProvider service getPackageDeps getPackageVersions =
   PubGrub.Provider $ \package vs -> do
     let preferredVersionRange = fromMaybe IntervalSet.empty vs.preferredVersionRange
+    -- TODO: Locking skelly picks process-1.6.25 instead of the preinstalled 1.6.30. Why?
     case pickVersion service.compilerEnv package preferredVersionRange vs.versions of
       Nothing -> pure (Nothing, [PubGrub.noValues package vs])
       Just version -> do
