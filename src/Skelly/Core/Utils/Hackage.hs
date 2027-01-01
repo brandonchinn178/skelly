@@ -69,7 +69,6 @@ import Hackage.Security.Util.Some (Some (..))
 import Network.URI (URI)
 import Network.URI qualified as URI
 import Network.URI.Static qualified as URI
-import Skelly.Core.Error (SkellyError (..), SomeHackageError (..))
 import Skelly.Core.Logging (LogLevel (..))
 import Skelly.Core.Logging qualified as Logging
 import Skelly.Core.Service (IsService (..), loadService)
@@ -331,4 +330,4 @@ wrapHackageErrors m =
           m
  where
   wrap :: forall e a. (Exception e) => ((Throws e) => IO a) -> IO a
-  wrap = handleChecked (throwIO . SomeHackageError . MkSomeHackageError @e)
+  wrap = handleChecked throwIO

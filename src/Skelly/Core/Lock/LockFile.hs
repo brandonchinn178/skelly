@@ -35,13 +35,12 @@ import Data.Text.IO qualified as Text
 import Data.Text.Lazy qualified as TextL
 import Data.Text.Lazy.Encoding qualified as TextL
 import GHC.Records (HasField (..))
-import Skelly.Core.Error (SkellyError (..))
 import Skelly.Core.Paths qualified as Paths
 import Skelly.Core.Types.PackageId (PackageId (..), PackageName)
 import Skelly.Core.Types.Version (Version, VersionRange)
 import System.FilePath ((</>))
 import UnliftIO.Directory (getCurrentDirectory)
-import UnliftIO.Exception (throwIO)
+import UnliftIO.Exception (Exception (..), throwIO)
 import Prelude hiding (read)
 
 data LockFile = LockFile
@@ -114,10 +113,21 @@ getPath = do
   projectDir <- getCurrentDirectory
   pure $ projectDir </> Paths.skellyLockFile
 
+data InvalidLockFile = InvalidLockFile FilePath Text
+  deriving (Show)
+instance Exception InvalidLockFile where
+  displayException (InvalidLockFile fp msg) =
+    unlines
+      [ "Failed to parse lock file at: " <> fp
+      , Text.unpack msg
+      , ""
+      , "Invalid lock file. Either revert it to a known good state or delete it to generate afresh."
+      ]
+
 read :: FilePath -> IO LockFile
 read fp = do
   lockFileContent <- Text.readFile fp
-  either (throwIO . InvalidLockFile) pure $ decode lockFileContent
+  either (throwIO . InvalidLockFile fp) pure $ decode lockFileContent
 
 write :: FilePath -> LockFile -> IO ()
 write fp lockFile = Text.writeFile fp $ encode lockFile <> "\n"

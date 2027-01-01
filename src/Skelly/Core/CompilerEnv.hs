@@ -19,9 +19,9 @@ import Data.Map (Map)
 import Data.Map qualified as Map
 import Data.Set (Set)
 import Data.Set qualified as Set
+import Data.Text (Text)
 import Data.Text qualified as Text
 import GHC.Records (HasField (..))
-import Skelly.Core.Error (SkellyError (..))
 import Skelly.Core.Service (IsService (..))
 import Skelly.Core.Types.PackageId (PackageId (..), PackageName)
 import Skelly.Core.Types.PackageId qualified as PackageId
@@ -30,7 +30,7 @@ import System.Directory (canonicalizePath, doesFileExist, findExecutables)
 import System.FilePath (takeDirectory, (</>))
 import System.IO.Unsafe (unsafeInterleaveIO)
 import System.Process (readProcess)
-import UnliftIO.Exception (throwIO, tryAny)
+import UnliftIO.Exception (Exception (..), throwIO, tryAny)
 
 data CompilerEnv = CompilerEnv
   { ghcPath :: FilePath
@@ -111,6 +111,13 @@ load ghcVersion = do
       if cond
         then pure $ Just x
         else findM f xs
+
+data ExecutableNotFound = ExecutableNotFound Text
+  deriving (Show)
+
+instance Exception ExecutableNotFound where
+  displayException (ExecutableNotFound name) =
+    "Could not find executable: " <> Text.unpack name
 
 {----- Service -----}
 

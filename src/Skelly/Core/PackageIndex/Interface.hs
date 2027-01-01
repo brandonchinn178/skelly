@@ -1,4 +1,5 @@
 {-# LANGUAGE LambdaCase #-}
+{-# LANGUAGE OverloadedStrings #-}
 {-# LANGUAGE RankNTypes #-}
 {-# LANGUAGE RecordWildCards #-}
 
@@ -17,11 +18,12 @@ module Skelly.Core.PackageIndex.Interface (
 ) where
 
 import Data.Set (Set)
-import Skelly.Core.Error (SkellyError (..))
+import Data.Text qualified as Text
 import Skelly.Core.Types.PackageId (PackageId, PackageName)
+import Skelly.Core.Types.PackageId qualified as PackageId
 import Skelly.Core.Types.Version (Version, VersionRange)
 import Skelly.Core.Utils.Cabal (FlagAssignment, PackageInfo (..))
-import UnliftIO.Exception (throwIO)
+import UnliftIO.Exception (Exception (..), throwIO)
 
 data Service = Service
   { withPackageIndex :: forall a. (PackageIndex -> IO a) -> IO a
@@ -66,3 +68,15 @@ getPackageVersionInfo PackageIndexCursor{..} package =
 getPackageInfo :: PackageIndexCursor -> FlagAssignment -> PackageId -> IO PackageInfo
 getPackageInfo PackageIndexCursor{..} flags packageId =
   lookupPackageInfo flags packageId >>= maybe (throwIO $ PackageIdNotFound packageId) pure
+
+data UnknownPackage = UnknownPackage PackageName
+  deriving (Show)
+instance Exception UnknownPackage where
+  displayException (UnknownPackage name) = "Unknown package: " <> Text.unpack name
+
+data PackageIdNotFound = PackageIdNotFound PackageId
+  deriving (Show)
+instance Exception PackageIdNotFound where
+  displayException (PackageIdNotFound packageId) =
+    Text.unpack $
+      "Package not found: " <> PackageId.toText packageId

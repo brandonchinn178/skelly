@@ -22,15 +22,12 @@ import Data.Map.Strict (Map)
 import Data.Text (Text)
 import Data.Text qualified as Text
 import KDL qualified
-import Skelly.Core.Error (SkellyError (..))
 import Skelly.Core.Service (IsService (..))
 import Skelly.Core.Types.PackageId (PackageName)
 import Skelly.Core.Types.Version (VersionRange)
-import Skelly.Core.Utils.Config (findConfig)
+import Skelly.Core.Utils.Config qualified as Utils.Config
 import Skelly.Core.Utils.KDL qualified as KDL
-import System.FilePath (takeDirectory)
 import System.IO.Unsafe (unsafeInterleaveIO)
-import UnliftIO.Exception (throwIO)
 
 -- TODO: add a Service that loads + caches the workspace config?
 
@@ -45,14 +42,10 @@ type PackageFlags = Map PackageName [(Text, Bool)]
 type DependencyOverrides = Map PackageName (Map PackageName VersionRange)
 
 load :: IO ProjectConfig
-load = findConfig "hsproject.kdl" >>= loadFromFile
+load = Utils.Config.findConfig "hsproject.kdl" >>= loadFromFile
 
 loadFromFile :: FilePath -> IO ProjectConfig
-loadFromFile configPath =
-  KDL.decodeFileWith (decoder rootDir) configPath
-    >>= either (throwIO . InvalidConfig configPath . KDL.renderDecodeError) pure
- where
-  rootDir = takeDirectory configPath
+loadFromFile = Utils.Config.loadFromFile decoder
 
 decoder :: FilePath -> KDL.DocumentDecoder ProjectConfig
 decoder rootDir = KDL.document $ decoder' <* KDL.remainingNodes @KDL.Node

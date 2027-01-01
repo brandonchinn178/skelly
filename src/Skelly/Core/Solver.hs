@@ -41,10 +41,7 @@ import PubGrub qualified
 import PubGrub.SetOps qualified as PubGrub
 import Skelly.Core.CompilerEnv (CompilerEnv)
 import Skelly.Core.CompilerEnv qualified as CompilerEnv
-import Skelly.Core.Error (
-  SkellyError (..),
-  internalError,
- )
+import Skelly.Core.Error (internalError)
 import Skelly.Core.PackageIndex qualified as PackageIndex
 import Skelly.Core.PackageIndex.Interface (PackageVersionInfo (preferredVersionRange))
 import Skelly.Core.ProjectConfig (ProjectConfig)
@@ -62,7 +59,7 @@ import Skelly.Core.Types.Version (
   renderVersionRange,
  )
 import Skelly.Core.Utils.Cabal (FlagAssignment)
-import UnliftIO.Exception (throwIO)
+import UnliftIO.Exception (Exception (..), throwIO)
 
 type PackageDeps = Map PackageName VersionRange
 
@@ -154,6 +151,12 @@ run' service cursor initialDeps = do
       [ (solvedPackage, solvedPackage.id.name, Map.keys solvedPackage.deps)
       | solvedPackage <- pkgs
       ]
+
+data DependencyResolutionFailure = DependencyResolutionFailure Text
+  deriving (Show)
+instance Exception DependencyResolutionFailure where
+  displayException (DependencyResolutionFailure msg) =
+    "Failed to resolve dependencies:\n" <> Text.unpack msg
 
 instance PubGrub.Domain PackageName where
   type ValueOf PackageName = Version

@@ -46,7 +46,6 @@ import Distribution.Types.ComponentRequestedSpec qualified as Cabal
 import Distribution.Types.Version qualified as Cabal
 import Distribution.Types.VersionRange qualified as Cabal
 import Distribution.Utils.Path qualified as Cabal
-import Skelly.Core.Error (SkellyError (..))
 import Skelly.Core.Types.PackageId (PackageId (..))
 import Skelly.Core.Types.PackageId qualified as PackageId
 import Skelly.Core.Types.Version (
@@ -56,6 +55,7 @@ import Skelly.Core.Types.Version (
   makeVersion,
  )
 import Skelly.Core.Utils.ModuleName (ModuleName (..))
+import UnliftIO.Exception (Exception (..))
 
 -- | Get the preferred versions for the given package
 -- in the given 'preferred-versions' file.
@@ -82,7 +82,7 @@ data PackageInfo = PackageInfo
 
 type FlagAssignment = [(Text, Bool)]
 
-parseCabalFile :: FlagAssignment -> PackageId -> ByteString -> Either SkellyError PackageInfo
+parseCabalFile :: FlagAssignment -> PackageId -> ByteString -> Either BadCabalFile PackageInfo
 parseCabalFile flags packageId input = do
   -- ignore warnings for now
   let (_warnings, result) = Cabal.runParseResult $ Cabal.parseGenericPackageDescription input
@@ -150,6 +150,15 @@ parseCabalFile flags packageId input = do
       , compilerInfoLanguages = Nothing
       , compilerInfoExtensions = Nothing
       }
+
+data BadCabalFile = BadCabalFile PackageId Text
+  deriving (Show)
+instance Exception BadCabalFile where
+  displayException (BadCabalFile pkgId msg) =
+    Text.unpack . Text.unlines $
+      [ "Could not parse cabal file for " <> PackageId.toText pkgId <> ":"
+      , msg
+      ]
 
 fromCabalVersion :: Cabal.Version -> Version
 fromCabalVersion = makeVersion . Cabal.versionNumbers

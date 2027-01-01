@@ -26,13 +26,11 @@ import Control.Monad.IO.Class (liftIO)
 import Data.Map.Strict (Map)
 import Data.Text.IO qualified as Text
 import KDL qualified
-import Skelly.Core.Error (SkellyError (..))
 import Skelly.Core.Service (IsService (..))
 import Skelly.Core.Types.PackageId (PackageName)
 import Skelly.Core.Types.Version (Version, VersionRange)
-import Skelly.Core.Utils.Config (findConfig)
+import Skelly.Core.Utils.Config qualified as Utils.Config
 import Skelly.Core.Utils.KDL qualified as KDL
-import System.FilePath (takeDirectory)
 import System.IO.Unsafe (unsafeInterleaveIO)
 import UnliftIO.Exception (throwIO)
 
@@ -81,14 +79,10 @@ load :: IO PackageConfig
 load = findPackageConfig >>= loadFromFile
 
 findPackageConfig :: IO FilePath
-findPackageConfig = findConfig "hspackage.kdl"
+findPackageConfig = Utils.Config.findConfig "hspackage.kdl"
 
 loadFromFile :: FilePath -> IO PackageConfig
-loadFromFile path =
-  KDL.decodeFileWith (decoder rootDir) path
-    >>= either (throwIO . InvalidConfig path . KDL.renderDecodeError) pure
- where
-  rootDir = takeDirectory path
+loadFromFile = Utils.Config.loadFromFile decoder
 
 decoder :: FilePath -> KDL.DocumentDecoder PackageConfig
 decoder rootDir = KDL.document $ do
@@ -142,7 +136,7 @@ decoder rootDir = KDL.document $ do
 modify :: (KDL.Document -> KDL.Document) -> IO ()
 modify f = do
   fp <- findPackageConfig
-  doc <- KDL.parseFile fp >>= either (throwIO . InvalidConfig fp) pure
+  doc <- KDL.parseFile fp >>= either (throwIO . Utils.Config.InvalidConfig fp) pure
   let doc' = f doc
   Text.writeFile fp $ KDL.render doc'
 

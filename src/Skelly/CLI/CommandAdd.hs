@@ -19,7 +19,6 @@ import Options.Applicative qualified as Opt
 import Skelly.CLI.Command
 import Skelly.CLI.CommandBase
 import Skelly.Core.CompilerEnv qualified as CompilerEnv
-import Skelly.Core.Error (SkellyError (..))
 import Skelly.Core.Logging qualified as Logging
 import Skelly.Core.PackageConfig qualified as PackageConfig
 import Skelly.Core.PackageIndex qualified as PackageIndex
@@ -31,10 +30,11 @@ import Skelly.Core.Types.Version (
   VersionOp (..),
   VersionRange (..),
   parseVersionRange,
+  renderVersion,
   renderVersionRange,
  )
 import Skelly.Core.Utils.KDL qualified as KDL
-import UnliftIO.Exception (throwIO)
+import UnliftIO.Exception (Exception (..), throwIO)
 
 commandAdd :: CommandSpec '[BaseOptions]
 commandAdd =
@@ -80,6 +80,15 @@ instance
                 Just v -> pure v
                 Nothing -> throwIO $ NoValidVersions pkgName (Set.toList availableVersions) preferredVersionRange
         }
+
+data NoValidVersions = NoValidVersions PackageName [Version] VersionRange
+  deriving (Show)
+instance Exception NoValidVersions where
+  displayException (NoValidVersions package availableVersions versionRange) =
+    Text.unpack . Text.unlines $
+      [ "Package " <> package <> " has no versions in the range " <> renderVersionRange versionRange <> ":"
+      , "Available versions: " <> Text.intercalate ", " (map renderVersion availableVersions)
+      ]
 
 {----- Execution -----}
 

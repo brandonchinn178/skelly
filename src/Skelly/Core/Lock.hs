@@ -25,7 +25,6 @@ import Data.Map (Map)
 import Data.Map qualified as Map
 import Skelly.Core.CompilerEnv (CompilerEnv)
 import Skelly.Core.CompilerEnv qualified as CompilerEnv
-import Skelly.Core.Error (SkellyError (..))
 import Skelly.Core.Lock.LockFile (
   LockFile,
   LockFilePackageInfo,
@@ -40,7 +39,6 @@ import Skelly.Core.Solver qualified as Solver
 import Skelly.Core.Types.PackageId (PackageId (..), PackageName)
 import Skelly.Core.Types.Version (VersionRange (VersionRangeAnd))
 import UnliftIO.Directory (doesFileExist)
-import UnliftIO.Exception (fromEither)
 
 data Service = Service
   { projectConfig :: ProjectConfig
@@ -73,7 +71,7 @@ data Options = Options
 
 run :: Service -> Options -> IO Result
 run service _ = do
-  packages <- fromEither $ Map.fromList <$> mapM toPackageInfo [service.packageConfig] -- TODO: load all configs in workspace
+  let packages = Map.fromList $ map toPackageInfo [service.packageConfig] -- TODO: load all configs in workspace
   let doUpdate = updateLockFile service packages
 
   path <- LockFile.getPath
@@ -106,11 +104,11 @@ data Result
       , file :: LockFile
       }
 
-toPackageInfo :: PackageConfig -> Either SkellyError (PackageName, LockFilePackageInfo)
-toPackageInfo config = do
+toPackageInfo :: PackageConfig -> (PackageName, LockFilePackageInfo)
+toPackageInfo config =
   let name = config.name
-  let deps = config.dependencies
-  pure (name, LockFile.LockFilePackageInfo{..})
+      deps = config.dependencies
+   in (name, LockFile.LockFilePackageInfo{..})
 
 -- TODO: use lock file as preferential
 updateLockFile ::
